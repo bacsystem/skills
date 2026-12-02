@@ -217,7 +217,10 @@ Run in order. Stop and report if a precondition fails.
     branch: `git fetch <remote> main --tags`, check that the checks on
     `<remote>/main` are green (`gh pr checks` on the merged PR, or the commit's
     status), then `git tag -a vX.Y.Z -m "vX.Y.Z" <remote>/main` and
-    `git push <remote> vX.Y.Z`. A local `main` may be stale or checked out in
+    `git push <remote> vX.Y.Z`. **Show both commands and ask before pushing
+    the tag**: in many repos the tag publishes and deploys to production.
+    If the project's context file says who creates release tags (signed by
+    the owner, for example), hand them the commands instead. A local `main` may be stale or checked out in
     another worktree (`git switch main` then fails); the remote ref is the
     release. Skip if the tag already exists, or if a workflow in the repo
     creates it on merge (an auto-tag action). If the base was `develop`, don't tag here —
@@ -226,6 +229,22 @@ Run in order. Stop and report if a precondition fails.
     outside this skill's scope.
     In a batch-release project, **only the release PR is tagged**: story PRs
     never are, even when they merge into `main`.
+    **Build and smoke the release artifacts before the tag** when the tag
+    triggers a pipeline that builds and deploys them (container images,
+    bundles). Build each one with the pipeline's own build file (the
+    Dockerfile and context it uses) on the exact commit to be tagged, then
+    start the web ones and request their main pages: none may answer 5xx, and
+    the log must be clean. Skip it only when CI already did both on that same
+    tree: built the artifact from a commit whose tree equals the one to be
+    tagged, *and* started it and checked its pages and log. A build of the PR
+    head before `main` moved, or a build that never started the artifact,
+    does not count. In a repo that tags automatically on merge, run the check
+    on the PR's merge result before merging, since nothing stops the deploy
+    after the merge. Local dev servers, unit and e2e tests do not exercise
+    what only the artifact does: installing the lockfile with the image's
+    package manager version, or bundling and tracing files into a standalone
+    output. A failure found after the tag lands during the deploy window, with
+    production half-changed.
 
 ## Common Mistakes
 
@@ -233,6 +252,9 @@ Run in order. Stop and report if a precondition fails.
 - **Bumping the version in a story PR of a batch-release project** — stories add an `[Unreleased]` entry only; the release PR bumps once per batch.
 - **Tagging a `develop` merge** — only tag when the PR's base was `main`; a merge into
   `develop` is an integration step, not a release.
+- **Tagging without building the artifacts** — when the tag is the first build of
+  the images, a lockfile the image's npm rejects or a file the bundler left out
+  shows up only in the deploy window (step 10).
 - **Hardcoding PR base to `main`** — detect a `develop` branch first (step 1); GitFlow
   repos merge feature branches into `develop`, not `main`.
 - **Committing on `main`** — branch first (step 3) unless already on a work branch.

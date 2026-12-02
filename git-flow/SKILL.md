@@ -217,7 +217,10 @@ Run in order. Stop and report if a precondition fails.
     branch: `git fetch <remote> main --tags`, check that the checks on
     `<remote>/main` are green (`gh pr checks` on the merged PR, or the commit's
     status), then `git tag -a vX.Y.Z -m "vX.Y.Z" <remote>/main` and
-    `git push <remote> vX.Y.Z`. A local `main` may be stale or checked out in
+    `git push <remote> vX.Y.Z`. **Show both commands and ask before pushing
+    the tag**: in many repos the tag publishes and deploys to production.
+    If the project's context file says who creates release tags (signed by
+    the owner, for example), hand them the commands instead. A local `main` may be stale or checked out in
     another worktree (`git switch main` then fails); the remote ref is the
     release. Skip if the tag already exists, or if a workflow in the repo
     creates it on merge (an auto-tag action). If the base was `develop`, don't tag here —

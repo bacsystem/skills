@@ -226,6 +226,16 @@ Run in order. Stop and report if a precondition fails.
     outside this skill's scope.
     In a batch-release project, **only the release PR is tagged**: story PRs
     never are, even when they merge into `main`.
+    **Build the release artifacts before the tag** when the tag triggers a
+    pipeline that builds and deploys them (container images, bundles) and no
+    CI built them on the PR. Build each one with the pipeline's own build file
+    (the Dockerfile and context it uses) on the commit to be tagged. Start the
+    web ones and request their main pages: none may answer 5xx, and the log
+    must be clean. Local dev servers, unit and e2e tests do not exercise what
+    only the artifact does: installing the lockfile with the image's package
+    manager version, or bundling and tracing files into a standalone output.
+    A failure found after the tag lands during the deploy window, with
+    production half-changed.
 
 ## Common Mistakes
 
@@ -233,6 +243,9 @@ Run in order. Stop and report if a precondition fails.
 - **Bumping the version in a story PR of a batch-release project** — stories add an `[Unreleased]` entry only; the release PR bumps once per batch.
 - **Tagging a `develop` merge** — only tag when the PR's base was `main`; a merge into
   `develop` is an integration step, not a release.
+- **Tagging without building the artifacts** — when the tag is the first build of
+  the images, a lockfile the image's npm rejects or a file the bundler left out
+  shows up only in the deploy window (step 10).
 - **Hardcoding PR base to `main`** — detect a `develop` branch first (step 1); GitFlow
   repos merge feature branches into `develop`, not `main`.
 - **Committing on `main`** — branch first (step 3) unless already on a work branch.

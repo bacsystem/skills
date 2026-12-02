@@ -5,6 +5,11 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.3.19] - 2026-12-02
+
+### Añadido
+- `git-flow`, paso 10: antes del tag, si el tag dispara un pipeline que construye y despliega artefactos (imágenes de contenedor, bundles) y ninguna CI los construyó en la PR, construirlos con el mismo archivo de build del pipeline sobre el commit a etiquetar y pedir las páginas principales de los web (ninguna 5xx, log limpio). Nueva entrada en «Common Mistakes». Viene de un release que necesitó dos hotfixes el mismo día, con la ventana de despliegue abierta: el npm de la imagen rechazó un lockfile escrito por un npm más nuevo, y la salida `standalone` dejó fuera un módulo cargado con import dinámico (portada en 500). Ninguno de los dos aparece en el servidor de desarrollo ni en las pruebas.
+
 ## [0.3.18] - 2026-11-20
 
 ### Añadido

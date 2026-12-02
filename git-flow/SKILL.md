@@ -226,15 +226,21 @@ Run in order. Stop and report if a precondition fails.
     outside this skill's scope.
     In a batch-release project, **only the release PR is tagged**: story PRs
     never are, even when they merge into `main`.
-    **Build the release artifacts before the tag** when the tag triggers a
-    pipeline that builds and deploys them (container images, bundles) and no
-    CI built them on the PR. Build each one with the pipeline's own build file
-    (the Dockerfile and context it uses) on the commit to be tagged. Start the
-    web ones and request their main pages: none may answer 5xx, and the log
-    must be clean. Local dev servers, unit and e2e tests do not exercise what
-    only the artifact does: installing the lockfile with the image's package
-    manager version, or bundling and tracing files into a standalone output.
-    A failure found after the tag lands during the deploy window, with
+    **Build and smoke the release artifacts before the tag** when the tag
+    triggers a pipeline that builds and deploys them (container images,
+    bundles). Build each one with the pipeline's own build file (the
+    Dockerfile and context it uses) on the exact commit to be tagged, then
+    start the web ones and request their main pages: none may answer 5xx, and
+    the log must be clean. Skip it only when CI already did both on that same
+    tree: built the artifact from a commit whose tree equals the one to be
+    tagged, *and* started it and checked its pages and log. A build of the PR
+    head before `main` moved, or a build that never started the artifact,
+    does not count. In a repo that tags automatically on merge, run the check
+    on the PR's merge result before merging, since nothing stops the deploy
+    after the merge. Local dev servers, unit and e2e tests do not exercise
+    what only the artifact does: installing the lockfile with the image's
+    package manager version, or bundling and tracing files into a standalone
+    output. A failure found after the tag lands during the deploy window, with
     production half-changed.
 
 ## Common Mistakes

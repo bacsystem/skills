@@ -95,7 +95,43 @@ BLOQUEA = [
     'git commit "-n"\necho ${x',
     'git push origin "+main"\ncat <<EOF\n${x\nEOF',
     'echo "${rama}" && git push --force',
+    # Desactivar los hooks de forma permanente
+    "git config core.hooksPath /dev/null && git commit -m x",
+    "git config --global core.hookspath ''",
+    "git config set core.hooksPath /dev/null",
+    # Palabras clave y envoltorios
+    "for r in a b; do git push -f $r; done",
+    "while true; do git push -f; done",
+    "while git push -f; do :; done",
+    "until git push -f; do :; done",
+    "if false; then :; else git push -f; fi",
+    "if false; then :; elif git push -f; then :; fi",
+    "{ git push -f; }",
+    "! git push -f",
+    "nohup git push -f",
+    "time git push -f",
+    "exec git push -f",
+    "command git push -f",
+    "nice -n 5 git push -f",
+    "timeout -s KILL 60 git push -f",
+    "sudo env HUSKY=0 git commit -m x",
+    "echo main | xargs -n 1 git push -f origin",
+    "git push &>/dev/null --force",
+    "bash <<-EOF\n\tgit push --force\n\tEOF",
+    "cat <<-EOF\n\ttexto\n\tEOF\ngit push --force",
+    "bash -s arg <<EOF\ngit push --force\nEOF",
+    "HUSKY_SKIP_HOOKS=1 git commit -m x",
+    "HUSKY=0 git cherry-pick abc",
+    "HUSKY=0 git revert HEAD",
+    "if git push -f; then :; fi",
+    "zsh -c 'git push -f'",
+    "dash -c 'git push -f'",
     # No se puede leer, pero nombra un atajo
+    'git commit --no-verify -m "${M:-"x"}"',
+    'git -c core.hooksPath=/x commit -m "${M:-"x"}"',
+    'git am -n "${P:-"x"}"',
+    'git push \\\n --force origin "${B:-"x"}"',
+    "echo ${A:-'}'}; git push -f; echo it\\'s",
     'git push -uf "sin cerrar',
     'git push --mirror "sin cerrar',
     'git push origin +main "sin cerrar',
@@ -143,6 +179,28 @@ PASA = [
     "rg -- --no-verify .git/hooks",
     "git log --grep=--no-verify",
     "git commit -F - <<'EOF'\nfix: don't allow it\n\nNunca git push --force ni --no-verify\nEOF",
+    # ${…} con otra variable dentro, junto a opciones de otros comandos
+    'git push origin "${B:-$X}" && rm -rf tmp',
+    'git commit -m "${M:-$X}"; tail -n 5 f',
+    "T=${TMPDIR:-$HOME/tmp}; git commit -m x; sed -n 1,5p f",
+    "d=${D:-$(pwd)}; cd $d && git commit -m x && git log -n 3",
+    "docker rm --force ${C:-${D}}; git status",
+    'docker rm --force "${C:-"d"}"; git status',
+    'git push origin "${B:-"x"}" && rm -rf tmp',
+    'git commit -m "${M:-"x"}"\ntail -n 5 f',
+    'SKIP=1 npm test "${M:-"x"}"; git commit -m x',
+    'HUSKY=1 git commit -m "${M:-"x"}"',
+    'git commit --no-verbose -m "${M:-"x"}"',
+    'HUSKY=0 git status "${M:-"x"}"',
+    'git push --force-with-lease origin "${B:-"x"}"',
+    'git log --merges push "${B:-"x"}"',
+    # El envoltorio ejecuta otro programa
+    "sudo grep -rn git commit -n",
+    "xargs -n1 echo git push -f",
+    "bash prueba.sh <<'EOF'\ngit push --force\nEOF",
+    "git config --unset core.hooksPath",
+    "git config core.hooksPath",
+    "HUSKY=0 git status",
     "git commit -m \"$(cat <<'EOF'\nfix(x): don't (nunca) usar \"comillas\"\n\ngit push --force\nEOF\n)\"",
     "cat > nota.md <<EOF\ngit push --force\nEOF",
     "echo $((1<<2)) && git status",
@@ -156,10 +214,20 @@ PASA = [
     'git commit -mnota "${x:-"y"}"',
 ]
 
+# Opciones que toman la palabra siguiente: ni la esconden ni la confunden
+BLOQUEA += ["git %s x push -f" % o for o in (
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix")]
+PASA += ["git %s --no-verify x" % o for o in (
+    "commit --message", "commit --file", "commit --author", "commit --date", "commit --reuse-message",
+    "commit --reedit-message", "commit --fixup", "commit --squash", "commit --template",
+    "commit --trailer", "commit --cleanup", "commit --pathspec-from-file", "push --push-option",
+    "push --receive-pack", "push --exec", "push --repo", "merge --strategy", "merge --strategy-option",
+    "rebase --onto")]
+
 
 def correr(entrada):
     p = subprocess.run([sys.executable, "-I", HOOK], input=entrada, stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
+                       stderr=subprocess.PIPE, universal_newlines=True, timeout=5)
     return p.returncode, p.stderr
 
 
@@ -171,6 +239,10 @@ casos = [(2, c, bash(c)) for c in BLOQUEA] + [(0, c, bash(c)) for c in PASA] + [
     (2, "entrada ilegible: bloquea", "no es json"),
     (2, "sin comando: bloquea", '{"tool_name":"Bash","tool_input":{}}'),
     (0, "otra herramienta: pasa", '{"tool_name":"Read","tool_input":{"file_path":"git push --force"}}'),
+    (2, "JSON demasiado anidado: bloquea", "[" * 200000),
+    (0, "ilegible y largo: pasa a tiempo", bash("git status; '" + "push " * 20000)),
+    (0, "ilegible, largo y con git: pasa a tiempo", bash("git '" + "push commit " * 20000)),
+    (0, "palabra de 1 MB: pasa a tiempo", bash("git log " + "a" * 1000000)),
     (0, "texto largo: pasa a tiempo", bash('git commit -m "' + "a $ ' ( " * 20000 + '"')),
 ]
 fallos = 0

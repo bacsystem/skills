@@ -8,7 +8,7 @@ y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 ## [0.3.22] - 2026-12-24
 
 ### Añadido
-- `hooks/guarda-git.py`: hook opcional de Claude Code (PreToolUse, Bash) que bloquea saltarse los hooks del repo (`--no-verify`, `-n` en `commit` y `am`, `core.hooksPath`, `HUSKY=0`, `LEFTHOOK=0`, `SKIP=…`) y sobrescribir la rama remota (`git push --force`, `-f`, `--mirror`, `+refspec`). `--force-with-lease` pasa. `git-flow` ya prohibía `--force`, pero solo como texto. Lee comillas, heredocs, cadenas, `$(…)` y `bash -c`, así que nombrarlo en un mensaje de commit no bloquea. Sus límites están en `hooks/README.md`. La idea viene de `block-no-verify` y `block-destructive-ops` de affaan-m/ECC (MIT); el código es propio.
+- `hooks/guarda-git.py`: hook opcional de Claude Code (PreToolUse, Bash) que bloquea saltarse los hooks del repo (`--no-verify`, `-n` en `commit` y `am`, `core.hooksPath` por línea de comandos o apagado con `git config`, `HUSKY=0`, `LEFTHOOK=0`, `SKIP=…`) y sobrescribir la rama remota (`git push --force`, `-f`, `--mirror`, `+refspec`). `--force-with-lease` pasa. `git-flow` ya prohibía `--force`, pero solo como texto. Lee comillas, heredocs, cadenas, `$(…)` y `bash -c`, así que nombrarlo en un mensaje de commit no bloquea. Sus límites están en `hooks/README.md`. La idea viene de `block-no-verify` y `block-destructive-ops` de affaan-m/ECC (MIT); el código es propio.
 - `scripts/instalar-hooks.sh`: lo instala o lo quita (`--quitar`) en `~/.claude`, con respaldo de `settings.json`. `instalar.sh` no lo llama. Solo macOS y Linux.
 - La CI corre `test-guarda-git.py` y `test-instalar-hooks.sh`.
 

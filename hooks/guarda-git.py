@@ -19,7 +19,18 @@ import re
 import sys
 
 SHELLS = {"bash", "sh", "zsh", "dash"}
-ENVOLTORIOS = {"sudo", "env", "command", "exec", "nohup", "time", "timeout", "xargs", "nice"}
+# Programas que ejecutan a otro, con sus opciones que toman valor aparte
+ENVOLTORIOS = {
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group"},
+    "env": {"-u", "-C", "--unset", "--chdir"},
+    "command": set(),
+    "exec": {"-a"},
+    "nohup": set(),
+    "time": {"-f", "-o"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"},
+    "xargs": {"-n", "-P", "-I", "-L", "-s", "-d", "-E", "-a", "-J", "-R"},
+    "nice": {"-n"},
+}
 CLAVES = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 ASIGNACION = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 GLOBALES_CON_VALOR = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
@@ -32,12 +43,18 @@ SUBCOMANDOS = {
     "rebase": ("sXxC", "S"),
     "am": ("", "CpS"),
 }
+# Sin --no-verify, pero corren hooks que HUSKY=0 y similares apagan
+CORREN_HOOKS = set(SUBCOMANDOS) | {"cherry-pick", "revert"}
 LARGAS_CON_VALOR = {
     "--message", "--file", "--author", "--date", "--reuse-message", "--reedit-message",
     "--fixup", "--squash", "--template", "--trailer", "--cleanup", "--pathspec-from-file",
     "--push-option", "--receive-pack", "--exec", "--repo", "--strategy", "--strategy-option",
     "--onto",
 }
+
+
+SEGUIDO = re.compile(r"[\w./:=,@%+~-]+")
+SEGUIDO_EN_COMILLAS = re.compile(r'[^"\\$`]+')
 
 
 class Lector:
@@ -86,7 +103,7 @@ class Lector:
                 for delimitador, tabs, literal, dueno, desde in heredocs:
                     cuerpo = self.saltar_heredoc(delimitador, tabs)
                     en_linea = self.comandos[desde:]
-                    if programa(dueno)[0] in SHELLS or any(map(lee_entrada, en_linea)):
+                    if lee_entrada(dueno) or any(map(lee_entrada, en_linea)):
                         self.comandos += leer_comandos(cuerpo)
                     elif not literal:
                         self.comandos += sustituciones(cuerpo)
@@ -145,6 +162,10 @@ class Lector:
             return re.sub(r"\\(.)", r"\1", m.group(1), flags=re.S)
         if c == "$" or c == "`":
             return self.sustitucion()
+        m = SEGUIDO.match(t, self.i)
+        if m:
+            self.i = m.end()
+            return m.group()
         self.i += 1
         return c
 
@@ -164,8 +185,9 @@ class Lector:
             elif c in "$`":
                 valor += self.sustitucion()
             else:
-                valor += c
-                self.i += 1
+                m = SEGUIDO_EN_COMILLAS.match(t, self.i)
+                valor += m.group()
+                self.i = m.end()
         raise ValueError("comilla sin cerrar")
 
     def sustitucion(self):
@@ -176,12 +198,21 @@ class Lector:
             self.leer(")")
             return "$()"
         if t.startswith("${", self.i):
-            # Con comillas o sustituciones dentro, las reglas cambian según el
-            # operador: no se adivina, decide el chequeo a ojo de decidir().
-            m = re.compile(r"\$\{(?![\s|])[^}'\"\\`$]*\}").match(t, self.i)
-            if not m:
-                raise ValueError("${ que no se sabe leer")
-            self.i = m.end()
+            # Con comillas o \\ dentro, las reglas cambian según el operador, y
+            # `${ cmd; }` ejecuta: no se adivina, decide el chequeo a_ojo().
+            self.i += 2
+            if t[self.i:self.i + 1] in (" ", "\t", "\n", "|"):
+                raise ValueError("${ que ejecuta un comando")
+            while self.i < len(t) and t[self.i] != "}":
+                if t[self.i] in "'\"\\`":
+                    raise ValueError("${ con comillas")
+                if t[self.i] == "$":
+                    self.sustitucion()
+                else:
+                    self.i += 1
+            if self.i >= len(t):
+                raise ValueError("${ sin cerrar")
+            self.i += 1
             return "${}"
         if t[self.i] == "`":
             m = re.compile(r"`((?:[^`\\]|\\.)*)`", re.S).match(t, self.i)
@@ -226,7 +257,7 @@ def sustituciones(texto):
 def lee_entrada(palabras):
     """¿Es un shell sin script, que ejecuta lo que le llega por la entrada?"""
     nombre, args, _ = programa(palabras)
-    return nombre in SHELLS and all(a.startswith("-") for a in args)
+    return nombre in SHELLS and ("-s" in args or all(a.startswith("-") for a in args))
 
 
 def guion_de_c(args):
@@ -254,12 +285,11 @@ def programa(palabras):
         if ASIGNACION.match(p):
             entorno.append(p)
         elif nombre in ENVOLTORIOS:
-            for j in range(i + 1, len(palabras)):
-                if ASIGNACION.match(palabras[j]):
-                    entorno.append(palabras[j])
-                elif os.path.basename(palabras[j]) in SHELLS | {"git", "eval"}:
-                    return os.path.basename(palabras[j]), palabras[j + 1:], entorno
-            return nombre, palabras[i + 1:], entorno
+            con_valor = ENVOLTORIOS[nombre]
+            while i + 1 < len(palabras) and palabras[i + 1].startswith("-"):
+                i += 2 if palabras[i + 1] in con_valor else 1
+            if nombre == "timeout":
+                i += 1  # la duración
         elif p not in CLAVES:
             return nombre, palabras[i + 1:], entorno
         i += 1
@@ -283,12 +313,19 @@ def revisar_git(args, entorno):
         if opcion in ("-c", "--config-env") and valor.lower().startswith("core.hookspath"):
             return "core.hooksPath cambiado en la línea de comandos se salta los hooks del repo"
         i += 2 if con_valor else 1
-    if i >= len(args) or args[i] not in SUBCOMANDOS:
+    if i >= len(args):
         return None
     sub, args = args[i], args[i + 1:]
-    for asignacion in entorno:
-        if salta_hooks_por_entorno(asignacion):
-            return "%s se salta los hooks del repo" % asignacion.split("=")[0]
+    if sub == "config":
+        for clave, valor in zip(args, args[1:]):
+            if clave.lower() == "core.hookspath" and valor in ("", "/dev/null"):
+                return "core.hooksPath vacío o en /dev/null apaga los hooks del repo"
+    if sub in CORREN_HOOKS:
+        for asignacion in entorno:
+            if salta_hooks_por_entorno(asignacion):
+                return "%s se salta los hooks del repo" % asignacion.split("=")[0]
+    if sub not in SUBCOMANDOS:
+        return None
 
     letras_valor, letras_pegado = SUBCOMANDOS[sub]
     i, solo_rutas = 0, False
@@ -341,21 +378,38 @@ def revisar(texto, nivel=0):
     return None
 
 
-ATAJO_A_OJO = re.compile(
-    r"--no-v(?!erb)|--force(?!-)|--m(?:i|\b)|core\.hookspath|\b(?:HUSKY|LEFTHOOK|SKIP|HUSKY_SKIP_HOOKS)="
-    r"|\bpush\b.*[\s'\"](?:-[a-z]*f|\+\S)|\b(?:commit|am)\b.*[\s'\"]-[abeiopqsvz]*n",
-    re.I | re.S,
-)
+def a_ojo(texto):
+    """¿Nombra un atajo un comando que no se supo leer? Ante la duda, sí.
+
+    Mira cada comando por separado, para no culpar a git de las opciones de otro.
+    """
+    texto = texto.replace("\\\n", " ")
+    if re.search(r"\bgit\b", texto) and re.search(r"--no-v(?!erb)|core\.hookspath=", texto, re.I):
+        return True
+    for comando in re.split(r"[;&|\n]", texto):
+        palabras = [p for p in re.split(r"[\s'\"(){}`]+", comando) if p]
+        nombres = [os.path.basename(p) for p in palabras]
+        if "git" not in nombres:
+            continue
+        g = nombres.index("git")
+        args = palabras[g + 1:]
+        if any(map(salta_hooks_por_entorno, palabras[:g])) and CORREN_HOOKS & set(args):
+            return True
+        if "push" in args and any(
+            re.match(r"--force$|--m|-[a-z]*f|\+\S", p) for p in args[args.index("push") + 1:]
+        ):
+            return True
+        for sub in ("commit", "am"):
+            if sub in args and any(re.match(r"-[abeiopqsvz]*n", p) for p in args[args.index(sub) + 1:]):
+                return True
+    return False
 
 
 def decidir(texto):
     try:
         return revisar(texto)
     except (ValueError, RecursionError):
-        # No se pudo leer: ante la duda, bloquea solo si nombra un atajo.
-        if re.search(r"\bgit\b", texto) and ATAJO_A_OJO.search(texto):
-            return "no se pudo interpretar el comando y nombra un atajo de git"
-        return None
+        return "no se pudo interpretar el comando y nombra un atajo de git" if a_ojo(texto) else None
 
 
 def main():
@@ -366,7 +420,7 @@ def main():
         comando = entrada["tool_input"]["command"]
         if not isinstance(comando, str):
             raise TypeError
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         print("guarda-git: no se pudo leer la entrada del hook; se bloquea por seguridad.", file=sys.stderr)
         return 2
     motivo = decidir(comando)

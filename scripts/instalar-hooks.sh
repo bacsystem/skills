@@ -26,68 +26,134 @@ base="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 python3 -I - "$quitar" "$origen" "$base" <<'PY'
 import json, os, shlex, shutil, sys, tempfile, time
 
+ARCHIVO = "guarda-git.py"
 quitar, origen, base = sys.argv[1] == "1", sys.argv[2], os.path.abspath(sys.argv[3])
-destino = os.path.join(base, "hooks", "guarda-git.py")
+destino = os.path.join(base, "hooks", ARCHIVO)
 ajustes = os.path.realpath(os.path.join(base, "settings.json"))
 orden = "python3 -I " + shlex.quote(destino)
 
-texto = None
-datos = {}
-if os.path.exists(ajustes):
-    with open(ajustes, encoding="utf-8") as f:
-        texto = f.read()
+
+def leer_ajustes():
+    """(texto original o None, datos). Falla si no tienen la forma esperada."""
+    if not os.path.exists(ajustes):
+        return None, {}
     try:
+        with open(ajustes, encoding="utf-8") as f:
+            texto = f.read()
         datos = json.loads(texto) if texto.strip() else {}
-        grupos = datos.get("hooks", {}).get("PreToolUse", [])
-        if not isinstance(grupos, list) or not all(isinstance(g.get("hooks", []), list) for g in grupos):
+        for g in datos.get("hooks", {}).get("PreToolUse", []):
+            for h in g.get("hooks", []):
+                h.get("command")
+        if not isinstance(datos.get("hooks", {}).get("PreToolUse", []), list):
             raise ValueError
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, TypeError):
         sys.exit("No se entiende %s: no se cambió nada." % ajustes)
+    return texto, datos
 
-antes = json.dumps(datos)
-grupos = datos.get("hooks", {}).get("PreToolUse", [])
-propios = [h for g in grupos for h in g.get("hooks", []) if h.get("command") == orden]
-if quitar and propios:
+
+def es_propio(h):
+    # Por nombre y no por la orden exacta: la ruta puede venir por un enlace, o
+    # el usuario pudo cambiar el intérprete.
+    return ARCHIVO in str(h.get("command", ""))
+
+
+def agregar(datos):
+    grupos = datos.setdefault("hooks", {}).setdefault("PreToolUse", [])
+    propios = [h for g in grupos for h in g.get("hooks", []) if es_propio(h)]
+    if not propios:
+        grupos.append({"matcher": "Bash", "hooks": [{"type": "command", "command": orden, "timeout": 10}]})
+    for h in propios:
+        if destino not in h["command"]:
+            h["command"] = orden
+
+
+def sacar(datos):
+    grupos = datos.get("hooks", {}).get("PreToolUse", [])
+    quedan = []
     for g in grupos:
-        g["hooks"] = [h for h in g.get("hooks", []) if h.get("command") != orden]
-    datos["hooks"]["PreToolUse"] = [g for g in grupos if g["hooks"]]
-    if not datos["hooks"]["PreToolUse"]:
-        del datos["hooks"]["PreToolUse"]
-    if not datos["hooks"]:
-        del datos["hooks"]
-elif not quitar and not propios:
-    datos.setdefault("hooks", {}).setdefault("PreToolUse", []).append(
-        {"matcher": "Bash", "hooks": [{"type": "command", "command": orden, "timeout": 10}]}
-    )
+        ajenos = [h for h in g.get("hooks", []) if not es_propio(h)]
+        if ajenos or len(ajenos) == len(g.get("hooks", [])):
+            if "hooks" in g:
+                g["hooks"] = ajenos
+            quedan.append(g)
+    if len(quedan) < len(grupos):
+        datos["hooks"]["PreToolUse"] = quedan
+        if not quedan:
+            del datos["hooks"]["PreToolUse"]
+        if not datos["hooks"]:
+            del datos["hooks"]
 
-# Al instalar, primero el archivo; al quitar, primero los ajustes: la entrada
-# nunca apunta a un archivo que no existe.
-if not quitar:
-    os.makedirs(os.path.dirname(destino), exist_ok=True)
-    temporal = destino + ".nuevo"
-    shutil.copyfile(origen, temporal)
-    os.chmod(temporal, 0o755)
-    os.replace(temporal, destino)
-    print("Copiado: " + destino)
 
-if json.dumps(datos) != antes:
-    if texto is not None:
-        respaldo = "%s.respaldo-%s" % (ajustes, time.strftime("%Y%m%d%H%M%S"))
-        shutil.copy2(ajustes, respaldo)
-        print("Respaldado: " + respaldo)
+def preparar(datos, texto):
+    """Escribe los ajustes nuevos en un temporal: si falla, aún no cambió nada."""
     fd, temporal = tempfile.mkstemp(dir=os.path.dirname(ajustes))
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(datos, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    if texto is not None:
-        shutil.copymode(ajustes, temporal)
-    os.replace(temporal, ajustes)
-    print("Actualizado: " + ajustes)
-else:
-    print("Sin cambios en " + ajustes)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(datos, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        if texto is not None:
+            shutil.copymode(ajustes, temporal)
+    except BaseException:
+        os.remove(temporal)
+        raise
+    return temporal
 
-if quitar and os.path.exists(destino):
-    os.remove(destino)
-    print("Quitado: " + destino)
+
+def respaldar():
+    base_nombre = respaldo = "%s.respaldo-%s" % (ajustes, time.strftime("%Y%m%d%H%M%S"))
+    n = 1
+    while os.path.exists(respaldo):
+        n += 1
+        respaldo = "%s-%d" % (base_nombre, n)
+    shutil.copy2(ajustes, respaldo)
+    print("Respaldado: " + respaldo)
+
+
+def nombrado():
+    """Los ajustes que todavía nombran el hook: borrarlo bloquearía todo Bash."""
+    rutas = [os.path.join(base, n) for n in ("settings.json", "settings.local.json")]
+    return [r for r in rutas if os.path.exists(r) and ARCHIVO.encode() in open(r, "rb").read()]
+
+
+def main():
+    texto, datos = leer_ajustes()
+    antes = json.dumps(datos)
+    (sacar if quitar else agregar)(datos)
+    cambia = json.dumps(datos) != antes
+
+    os.makedirs(base, exist_ok=True)
+    temporal = preparar(datos, texto) if cambia else None
+    try:
+        # Al instalar, primero el archivo; al quitar, primero los ajustes: la
+        # entrada nunca apunta a un archivo que no existe.
+        if not quitar:
+            os.makedirs(os.path.dirname(destino), exist_ok=True)
+            shutil.copyfile(origen, destino + ".nuevo")
+            os.chmod(destino + ".nuevo", 0o755)
+            os.replace(destino + ".nuevo", destino)
+            print("Copiado: " + destino)
+        if cambia:
+            if texto is not None:
+                respaldar()
+            os.replace(temporal, ajustes)
+            temporal = None
+            print("Actualizado: " + ajustes)
+        else:
+            print("Sin cambios en " + ajustes)
+    finally:
+        if temporal:
+            os.remove(temporal)
+
+    if quitar and os.path.exists(destino):
+        if nombrado():
+            sys.exit("No se borró %s: todavía lo nombra %s. Quita esa entrada y repite." % (destino, ", ".join(nombrado())))
+        os.remove(destino)
+        print("Quitado: " + destino)
+
+
+try:
+    main()
+except (OSError, ValueError) as e:
+    sys.exit("No se pudo completar: %s" % e)
 PY
 echo "Abre una sesión nueva de Claude Code y comprueba los hooks con /hooks."

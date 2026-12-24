@@ -263,9 +263,11 @@ def opciones_de_shell(args):
 
 def lee_entrada(palabras):
     """¿Es un shell sin script, que ejecuta lo que le llega por la entrada?"""
-    nombre, args, _ = programa(palabras)
-    letras, resto = opciones_de_shell(args)
-    return nombre in SHELLS and ("s" in letras or not resto or resto[0] in ("-", "/dev/stdin"))
+    for nombre, args, _ in programas(palabras):
+        letras, resto = opciones_de_shell(args)
+        if nombre in SHELLS and ("s" in letras or not resto or resto[0] in ("-", "/dev/stdin")):
+            return True
+    return False
 
 
 def guion_de_c(args):
@@ -275,10 +277,11 @@ def guion_de_c(args):
 
 
 def envuelto(palabras, entorno):
-    """El programa que ejecuta un envoltorio como sudo o xargs.
+    """Los programas que puede ejecutar un envoltorio como sudo o xargs.
 
     No conoce las opciones de cada uno: la palabra que sigue a una opción puede
-    ser su valor, así que no cuenta como programa y se sigue buscando.
+    ser su valor. Si además es git o un shell, valen las dos lecturas:
+    `sudo -u git git push` y `sudo -E git -C /srv/git push`.
     """
     posible_valor = False
     for i, p in enumerate(palabras):
@@ -288,20 +291,17 @@ def envuelto(palabras, entorno):
         elif p.startswith("-"):
             posible_valor = not re.search(r"=|\d$", p)
         elif nombre in EJECUTAN:
-            if posible_valor:  # sudo -u git git push
-                despues = envuelto(palabras[i + 1:], list(entorno))
-                if despues[0] in EJECUTAN:
-                    return despues
-            return nombre, palabras[i + 1:], entorno
+            este = [(nombre, palabras[i + 1:], entorno)]
+            return este + (envuelto(palabras[i + 1:], list(entorno)) if posible_valor else [])
         elif posible_valor or nombre in ENVOLTORIOS or p in CLAVES or DURACION.match(p):
             posible_valor = False
         else:
-            return nombre, palabras[i + 1:], entorno
-    return "", [], entorno
+            return [(nombre, palabras[i + 1:], entorno)]
+    return []
 
 
-def programa(palabras):
-    """(nombre, argumentos, asignaciones) sin palabras clave ni envoltorios."""
+def programas(palabras):
+    """[(nombre, argumentos, asignaciones)] sin palabras clave ni envoltorios."""
     entorno, i = [], 0
     while i < len(palabras):
         p = palabras[i]
@@ -311,9 +311,9 @@ def programa(palabras):
         elif nombre in ENVOLTORIOS:
             return envuelto(palabras[i + 1:], entorno)
         elif p not in CLAVES:
-            return nombre, palabras[i + 1:], entorno
+            return [(nombre, palabras[i + 1:], entorno)]
         i += 1
-    return "", [], entorno
+    return []
 
 
 def salta_hooks_por_entorno(asignacion):
@@ -384,8 +384,7 @@ def revisar(texto, nivel=0):
     """Motivo del bloqueo, o None si el comando puede correr."""
     if "git" not in texto:
         return None
-    for palabras in leer_comandos(texto):
-        nombre, args, entorno = programa(palabras)
+    for nombre, args, entorno in (p for c in leer_comandos(texto) for p in programas(c)):
         motivo = None
         if nombre == "git":
             motivo = revisar_git(args, entorno)

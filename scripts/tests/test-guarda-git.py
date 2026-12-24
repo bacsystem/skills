@@ -153,6 +153,10 @@ BLOQUEA = [
     "sudo -u git env git push -f",
     "sudo -u git A=1 git push -f",
     "sudo -n git push -f",
+    "sudo -E git -C /srv/git push --force",
+    "sudo -n git -c core.hooksPath=/dev/null -C /srv/git commit -m x",
+    "env -i git -C /opt/bash push --force",
+    "sudo -u bash bash <<EOF\ngit push --force\nEOF",
     # Shell con opciones que lee la entrada
     "bash -euo pipefail <<'EOF'\ngit push --force\nEOF",
     "bash -e -o pipefail <<EOF\ngit push --force\nEOF",

@@ -165,12 +165,14 @@ rule that another system enforces:
 - **A URL or host the user controls (SSRF)**: callback URLs, import by link,
   image proxies, PDF renderers that load remote content. Prefer a fixed list
   of hosts. When any host must be allowed: only the needed schemes; private,
-  loopback and link-local addresses rejected (cloud metadata lives at
-  `169.254.169.254`; IPv6 too); the check made on the address actually
-  connected to, since a name can resolve differently the second time; and
-  repeated on every redirect, with credentials dropped when the origin
-  changes. Tests: an internal address, and a public URL that redirects to
-  one.
+  loopback, link-local (cloud metadata lives at `169.254.169.254`) and
+  unspecified addresses rejected, in IPv4, IPv6 and IPv4 written as IPv6
+  (`::ffff:10.0.0.1`); the check made on the address actually connected to,
+  since a name can resolve differently the second time; and repeated on every
+  redirect, with credentials dropped when the origin changes. `0.0.0.0` and
+  `::` can reach services on the same host and pass helpers that only ask for
+  private or loopback (Go's `IsPrivate`, `IsLoopback`). Tests: an internal
+  address, `0.0.0.0`, and a public URL that redirects to an internal one.
 - **XML from outside parsed with default settings (XXE).** Many parsers,
   Java's `DocumentBuilderFactory`, `SAXParserFactory` and `XMLInputFactory`
   among them, resolve external entities unless told not to: a document can

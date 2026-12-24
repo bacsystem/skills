@@ -162,13 +162,13 @@ class Lector:
                     valor += siguiente if siguiente in '"\\$`' else "\\" + siguiente
                 self.i += 2
             elif c in "$`":
-                valor += self.sustitucion()
+                valor += self.sustitucion(True)
             else:
                 valor += c
                 self.i += 1
         raise ValueError("comilla sin cerrar")
 
-    def sustitucion(self):
+    def sustitucion(self, en_comillas=False):
         """$(…) y `…` ejecutan comandos: se leen aparte. Lo demás es texto."""
         t = self.t
         if t.startswith("$(", self.i):
@@ -178,12 +178,16 @@ class Lector:
         if t.startswith("${", self.i):
             self.i += 2
             while self.i < len(t) and t[self.i] != "}":
-                if t[self.i] == '"':
+                if t[self.i] == "'" and not en_comillas:
+                    self.i = t.index("'", self.i + 1) + 1
+                elif t[self.i] == '"':
                     self.comillas_dobles()
                 elif t[self.i] in "$`":
-                    self.sustitucion()
+                    self.sustitucion(en_comillas)
                 else:
                     self.i += 2 if t[self.i] == "\\" else 1
+            if self.i >= len(t):
+                raise ValueError("${ sin cerrar")
             self.i += 1
             return "${}"
         if t[self.i] == "`":
@@ -220,7 +224,7 @@ def sustituciones(texto):
     lector = Lector(texto)
     while lector.i < len(texto):
         if texto[lector.i] in "$`":
-            lector.sustitucion()
+            lector.sustitucion(True)
         else:
             lector.i += 2 if texto[lector.i] == "\\" else 1
     return lector.comandos

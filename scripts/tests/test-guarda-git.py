@@ -80,6 +80,9 @@ BLOQUEA = [
     "bash -eo pipefail -c 'git push --force'",
     'echo "${x:-"y z"}" && git push -f',
     "echo ${x:-$(git push --force)}",
+    "echo ${x:-'\"'}; git push --force #\"",
+    "echo \"${x:-'}\"; git push --force #'",
+    "echo ${x:-a\ngit push --force",
     # No se puede leer, pero nombra un atajo
     'git push -uf "sin cerrar',
     'git push --mirror "sin cerrar',
@@ -134,7 +137,7 @@ PASA = [
     "cat > nota.md <<EOF && bash prueba.sh\ngit push --force\nEOF",
     "bash prueba.sh -c 'git push --force'",
     "bash -- -c 'git push --force'",
-    'git commit -m "${x:-"; git push --force"}"',
+    'git commit -m "${x:-"; git push --force "}"',
     'git commit -m "${x:-"y z"}" && git push',
     'git commit -m "sin cerrar',
 ]

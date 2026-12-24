@@ -22,7 +22,8 @@ Frena los casos comunes, no a quien quiera esquivarlo:
 
 - No ve lo que se arma en una variable, un alias, una función, un script o una tubería
   hacia `sh`, ni un `export HUSKY=0` anterior.
-- No mira dentro de `find -exec`, `git submodule foreach`, `ssh`, `docker exec` ni `trap`.
+- No mira dentro de `find -exec`, `git submodule foreach`, `ssh`, `docker exec`, `trap` ni
+  de programas poco comunes que ejecutan a otro (`caffeinate`, `stdbuf`, `ionice`).
 - `core.hooksPath` puede apuntar a otra carpeta vacía con `git config`.
 - No mira `git reset --hard` ni `git clean`.
 - Puede bloquear de más. Si no sabe leer un comando (una comilla sin cerrar, o comillas
@@ -43,7 +44,7 @@ No lo instala `scripts/instalar.sh`; se elige aparte. Necesita `python3`
 Copia el hook a `~/.claude/hooks/` y agrega su entrada a `~/.claude/settings.json`,
 con respaldo y sin tocar lo demás. Es una copia, así que hay que volver a correrlo
 para actualizarlo. Vale para todos tus proyectos, desde la siguiente sesión.
-`--quitar` no borra el archivo si algún ajuste todavía lo nombra.
+Si escribiste a mano otra orden que lo usa, no la toca, y `--quitar` no borra el archivo.
 
 Para ejecutar tú un comando bloqueado, escríbelo en el prompt con `!` delante
 (`! git push --force`) o en otra terminal.

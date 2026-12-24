@@ -84,13 +84,32 @@ instalar
 ok "un hook ajeno de nombre parecido se conserva al instalar" jq -e '[.hooks.PreToolUse[].hooks[].command] | length == 2 and .[0] == "python3 /yo/mi-guarda-git.py"' "$base/settings.json"
 ok "y al quitar" instalar --quitar
 ok "queda igual que antes" igual parecido
-con_orden compuesto Bash "python3 /x/hooks/guarda-git.py || true; auditar"
-instalar
-ok "de una orden compuesta solo cambia la ruta" test "$(orden)" = "python3 $base/hooks/guarda-git.py || true; auditar"
-cp "$base/settings.json" "$tmp/compuesto.json"; instalar --quitar; codigo=$?
-ok "quitar no borra una orden compuesta: falla" test "$codigo" -ne 0
-ok "y no cambia nada" igual compuesto
-ok "ni borra el archivo que usa" test -f "$base/hooks/guarda-git.py"
+# Solo toca `python3 [opciones] …/hooks/guarda-git.py`. Lo demás es del usuario:
+# no lo cambia y, si nombra el archivo, tampoco lo borra.
+n=0
+while IFS= read -r ajena; do
+  n=$((n + 1)); con_orden "ajena$n" Bash "$(printf '%b' "$ajena")"
+  instalar
+  ok "ajena $n: se conserva al instalar" test "$(orden | head -n "$(printf '%b\n' "$ajena" | wc -l)")" = "$(printf '%b' "$ajena")"
+  instalar --quitar; codigo=$?
+  ok "ajena $n: se conserva al quitar" igual "ajena$n"
+  ok "ajena $n: avisa y no borra el archivo" test "$codigo" -ne 0 -a -f "$base/hooks/guarda-git.py"
+done <<'FIN'
+python3 /x/hooks/guarda-git.py || true; auditar
+python3 /x/hooks/guarda-git.py\nauditar
+bash -c '/yo/auditar; python3 /x/hooks/guarda-git.py'
+/yo/auditar.sh /x/hooks/guarda-git.py
+python3 /yo/auditar.py /x/hooks/guarda-git.py
+cd /x/hooks && python3 guarda-git.py
+H=/x/hooks; python3 $H/guarda-git.py
+FIN
+mkdir -p "$tmp/con espacio"
+for c in '"' "'"; do
+  con_orden "con espacio/c$n" Bash "python3 -I ${c}/x/hooks/guarda-git.py${c}"; n=$((n + 1))
+  instalar
+  echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | bash -c "$(orden)" >/dev/null 2>&1
+  ok "corrige una ruta entre $c y la orden funciona" test $? -eq 0
+done
 con_orden otra-herramienta Write "python3 $tmp/otra-herramienta/hooks/guarda-git.py"
 instalar
 ok "si estaba para otra herramienta, agrega la de Bash" jq -e '[.hooks.PreToolUse[].matcher] == ["Write", "Bash"]' "$base/settings.json"
@@ -98,6 +117,9 @@ ln -s "$tmp/por-enlace" "$tmp/otro-nombre"
 con_orden por-enlace Bash "python3 $tmp/otro-nombre/hooks/guarda-git.py"
 instalar
 ok "si ya lleva a la copia por un enlace, no la cambia" igual por-enlace
+con_orden raro Bash "python3 $tmp/raro/hooks/guarda-git.py"
+jq '.hooks.PreToolUse[0].matcher = 5' "$base/settings.json" >"$tmp/editado"; cp "$tmp/editado" "$base/settings.json"
+ok "un matcher que no es texto no lo detiene" instalar
 con_orden varias "Edit|Bash" "python3 $tmp/varias/hooks/guarda-git.py"
 instalar
 ok "si ya cubría Bash, no agrega otra" igual varias

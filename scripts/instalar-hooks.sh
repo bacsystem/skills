@@ -27,7 +27,6 @@ python3 -I - "$quitar" "$origen" "$base" <<'PY'
 import json, os, re, shlex, shutil, sys, tempfile, time
 
 ARCHIVO = "guarda-git.py"
-EN_HOOKS = "/hooks/" + ARCHIVO
 quitar, origen, base = sys.argv[1] == "1", sys.argv[2], os.path.abspath(sys.argv[3])
 destino = os.path.join(base, "hooks", ARCHIVO)
 ajustes = os.path.realpath(os.path.join(base, "settings.json"))
@@ -44,7 +43,7 @@ def leer_ajustes():
         datos = json.loads(texto) if texto.strip() else {}
         for g in datos.get("hooks", {}).get("PreToolUse", []):
             for h in g.get("hooks", []):
-                partes(h)
+                ruta(h)
         if not isinstance(datos.get("hooks", {}).get("PreToolUse", []), list):
             raise ValueError
     except (ValueError, AttributeError, TypeError):
@@ -52,25 +51,32 @@ def leer_ajustes():
     return texto, datos
 
 
-def partes(h):
-    """Las palabras de la orden, con ; | y & aparte."""
-    lector = shlex.shlex(h.get("command", ""), posix=True, punctuation_chars=True)
+def palabras(texto):
+    """Las palabras de una orden simple, o [] si tiene ; | o &."""
+    lector = shlex.shlex(texto, posix=True, punctuation_chars=True)
     lector.whitespace_split = True
     try:
-        return list(lector)
-    except ValueError:  # comillas sin cerrar: no la escribió este instalador
+        separadas = list(lector)
+        return separadas if separadas == shlex.split(texto) else []
+    except ValueError:  # comillas sin cerrar
         return []
 
 
 def ruta(h):
-    """La ruta a …/hooks/guarda-git.py que ejecuta, o None si el hook es de otro."""
-    # No por la orden exacta: la carpeta puede venir por un enlace, o el usuario
-    # pudo cambiar el intérprete.
-    return next((p for p in partes(h) if p.endswith(EN_HOOKS) and p[0] in "/~$."), None)
+    """La ruta de una orden `python3 [opciones] …/hooks/guarda-git.py`, o None.
+
+    Admite otra carpeta y otro python3: puede venir por un enlace o estar
+    editada. Cualquier otra forma es del usuario y no se toca.
+    """
+    p = palabras(h.get("command", ""))
+    if (len(p) > 1 and re.match(r"python[\d.]*$", os.path.basename(p[0]))
+            and all(o.startswith("-") for o in p[1:-1]) and p[-1].endswith("/hooks/" + ARCHIVO)):
+        return p[-1]
+    return None
 
 
 def cubre_bash(grupo):
-    matcher = grupo.get("matcher") or "*"
+    matcher = str(grupo.get("matcher") or "*")
     try:
         return matcher == "*" or re.fullmatch(matcher, "Bash") is not None
     except re.error:
@@ -82,11 +88,11 @@ def apuntar(h):
     actual = ruta(h)
     if os.path.realpath(os.path.expandvars(os.path.expanduser(actual))) == os.path.realpath(destino):
         return
-    for forma in (shlex.quote(actual), '"%s"' % actual, actual):
-        if forma in h["command"]:
-            h["command"] = h["command"].replace(forma, shlex.quote(destino))
+    texto = h["command"].strip()
+    for corte in re.finditer(r"\s+", texto):
+        if palabras(texto[corte.end():]) == [actual]:
+            h["command"] = texto[:corte.end()] + shlex.quote(destino)
             return
-    sys.exit("Edita a mano esta orden de %s; no se cambió nada: %s" % (ajustes, h["command"]))
 
 
 def agregar(datos):
@@ -102,9 +108,6 @@ def sacar(datos):
     grupos = datos.get("hooks", {}).get("PreToolUse", [])
     quedan = []
     for g in grupos:
-        for h in g.get("hooks", []):
-            if ruta(h) and any(set(p) <= set(";|&()") for p in partes(h)):
-                sys.exit("Esta orden de %s hace algo más; edítala a mano. No se cambió nada: %s" % (ajustes, h["command"]))
         ajenos = [h for h in g.get("hooks", []) if not ruta(h)]
         if ajenos or len(ajenos) == len(g.get("hooks", [])):
             if "hooks" in g:
@@ -156,7 +159,7 @@ def nombrado():
             texto = json.dumps(json.loads(texto).get("hooks"))
         except (ValueError, AttributeError):
             pass  # ilegible: se busca en todo el texto
-        if EN_HOOKS in texto:
+        if re.search(r"(?<![\w.-])" + re.escape(ARCHIVO), texto):
             encontrados.append(archivo)
     return encontrados
 

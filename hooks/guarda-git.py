@@ -20,6 +20,7 @@ import sys
 
 SHELLS = {"bash", "sh", "zsh", "dash"}
 EJECUTAN = SHELLS | {"git", "eval"}
+DURACION = re.compile(r"[\d.]+[smhd]?$|infinity$|.*\$", re.S)  # de timeout, quizá en una variable
 ENVOLTORIOS = {"sudo", "env", "command", "exec", "nohup", "time", "timeout", "xargs", "nice"}
 CLAVES = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 ASIGNACION = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
@@ -287,11 +288,12 @@ def envuelto(palabras, entorno):
         elif p.startswith("-"):
             posible_valor = not re.search(r"=|\d$", p)
         elif nombre in EJECUTAN:
-            siguiente = os.path.basename(palabras[i + 1]) if i + 1 < len(palabras) else ""
-            if not (posible_valor and siguiente in EJECUTAN):  # sudo -u git git push
-                return nombre, palabras[i + 1:], entorno
-            posible_valor = False
-        elif posible_valor or nombre in ENVOLTORIOS or re.match(r"[\d.]+[smhd]?$", p):
+            if posible_valor:  # sudo -u git git push
+                despues = envuelto(palabras[i + 1:], list(entorno))
+                if despues[0] in EJECUTAN:
+                    return despues
+            return nombre, palabras[i + 1:], entorno
+        elif posible_valor or nombre in ENVOLTORIOS or p in CLAVES or DURACION.match(p):
             posible_valor = False
         else:
             return nombre, palabras[i + 1:], entorno
@@ -432,7 +434,9 @@ def nombra_atajo(palabras):
         return False
     g = nombres.index("git")
     args = palabras[g + 1:]
-    if any(map(salta_hooks_por_entorno, palabras[:g])) and CORREN_HOOKS & set(args):
+    # Sin cortar puede haber varios git: vale cualquiera después de la asignación
+    saltos = [i for i, p in enumerate(palabras) if salta_hooks_por_entorno(p)]
+    if saltos and "git" in nombres[saltos[0]:] and CORREN_HOOKS & set(palabras[saltos[0]:]):
         return True
     atajos = {"push": r"--force$|--m|-[a-z]*f|\+", "commit": r"-[abeiopqsvz]*n", "am": r"-[abeiopqsvz]*n"}
     return any(

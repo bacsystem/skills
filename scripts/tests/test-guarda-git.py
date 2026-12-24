@@ -83,6 +83,10 @@ BLOQUEA = [
     "echo ${x:-'\"'}; git push --force #\"",
     "echo \"${x:-'}\"; git push --force #'",
     "echo ${x:-a\ngit push --force",
+    'git commit -nm "${x:-"y"}"',
+    'git commit -anm x; echo ${x:-"y"}',
+    "echo ${ git push --force; }",
+    'echo "${| git push --force; }"',
     "echo \"${x#'\"'}\"; git push --force #'",
     "echo ${x:-$'\\''}; git push --force #'}",
     "echo \"${x#'}'}\"; git push --force #'\"",
@@ -149,6 +153,7 @@ PASA = [
     'git commit -m "${rama}: ${x:-nada}" && git push',
     'git commit -m "${x:-"y z"}" && git push',
     'git commit -m "sin cerrar',
+    'git commit -mnota "${x:-"y"}"',
 ]
 
 

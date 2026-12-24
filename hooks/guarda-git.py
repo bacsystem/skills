@@ -178,7 +178,7 @@ class Lector:
         if t.startswith("${", self.i):
             # Con comillas o sustituciones dentro, las reglas cambian según el
             # operador: no se adivina, decide el chequeo a ojo de decidir().
-            m = re.compile(r"\$\{[^}'\"\\`$]*\}").match(t, self.i)
+            m = re.compile(r"\$\{(?![\s|])[^}'\"\\`$]*\}").match(t, self.i)
             if not m:
                 raise ValueError("${ que no se sabe leer")
             self.i = m.end()
@@ -343,7 +343,7 @@ def revisar(texto, nivel=0):
 
 ATAJO_A_OJO = re.compile(
     r"--no-v(?!erb)|--force(?!-)|--m(?:i|\b)|core\.hookspath|\b(?:HUSKY|LEFTHOOK|SKIP|HUSKY_SKIP_HOOKS)="
-    r"|\bpush\b.*[\s'\"](?:-[a-z]*f|\+\S)|\b(?:commit|am)\b.*[\s'\"]-[a-z]*n\b",
+    r"|\bpush\b.*[\s'\"](?:-[a-z]*f|\+\S)|\b(?:commit|am)\b.*[\s'\"]-[abeiopqsvz]*n",
     re.I | re.S,
 )
 

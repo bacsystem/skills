@@ -24,9 +24,10 @@ origen="$(cd "$(dirname "$0")/.." && pwd -P)/hooks/guarda-git.py"
 base="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 
 python3 -I - "$quitar" "$origen" "$base" <<'PY'
-import json, os, shlex, shutil, sys, tempfile, time
+import json, os, re, shlex, shutil, sys, tempfile, time
 
 ARCHIVO = "guarda-git.py"
+EN_HOOKS = "/hooks/" + ARCHIVO
 quitar, origen, base = sys.argv[1] == "1", sys.argv[2], os.path.abspath(sys.argv[3])
 destino = os.path.join(base, "hooks", ARCHIVO)
 ajustes = os.path.realpath(os.path.join(base, "settings.json"))
@@ -43,7 +44,7 @@ def leer_ajustes():
         datos = json.loads(texto) if texto.strip() else {}
         for g in datos.get("hooks", {}).get("PreToolUse", []):
             for h in g.get("hooks", []):
-                h.get("command")
+                partes(h)
         if not isinstance(datos.get("hooks", {}).get("PreToolUse", []), list):
             raise ValueError
     except (ValueError, AttributeError, TypeError):
@@ -51,27 +52,60 @@ def leer_ajustes():
     return texto, datos
 
 
-def es_propio(h):
-    # Por nombre y no por la orden exacta: la ruta puede venir por un enlace, o
-    # el usuario pudo cambiar el intérprete.
-    return ARCHIVO in str(h.get("command", ""))
+def partes(h):
+    """Las palabras de la orden, con ; | y & aparte."""
+    lector = shlex.shlex(h.get("command", ""), posix=True, punctuation_chars=True)
+    lector.whitespace_split = True
+    try:
+        return list(lector)
+    except ValueError:  # comillas sin cerrar: no la escribió este instalador
+        return []
+
+
+def ruta(h):
+    """La ruta a …/hooks/guarda-git.py que ejecuta, o None si el hook es de otro."""
+    # No por la orden exacta: la carpeta puede venir por un enlace, o el usuario
+    # pudo cambiar el intérprete.
+    return next((p for p in partes(h) if p.endswith(EN_HOOKS) and p[0] in "/~$."), None)
+
+
+def cubre_bash(grupo):
+    matcher = grupo.get("matcher") or "*"
+    try:
+        return matcher == "*" or re.fullmatch(matcher, "Bash") is not None
+    except re.error:
+        return False
+
+
+def apuntar(h):
+    """Cambia solo la ruta de la orden, si no lleva ya a la copia instalada."""
+    actual = ruta(h)
+    if os.path.realpath(os.path.expandvars(os.path.expanduser(actual))) == os.path.realpath(destino):
+        return
+    for forma in (shlex.quote(actual), '"%s"' % actual, actual):
+        if forma in h["command"]:
+            h["command"] = h["command"].replace(forma, shlex.quote(destino))
+            return
+    sys.exit("Edita a mano esta orden de %s; no se cambió nada: %s" % (ajustes, h["command"]))
 
 
 def agregar(datos):
     grupos = datos.setdefault("hooks", {}).setdefault("PreToolUse", [])
-    propios = [h for g in grupos for h in g.get("hooks", []) if es_propio(h)]
-    if not propios:
+    propios = [(g, h) for g in grupos for h in g.get("hooks", []) if ruta(h)]
+    for _, h in propios:
+        apuntar(h)
+    if not any(cubre_bash(g) for g, _ in propios):
         grupos.append({"matcher": "Bash", "hooks": [{"type": "command", "command": orden, "timeout": 10}]})
-    for h in propios:
-        if destino not in h["command"]:
-            h["command"] = orden
 
 
 def sacar(datos):
     grupos = datos.get("hooks", {}).get("PreToolUse", [])
     quedan = []
     for g in grupos:
-        ajenos = [h for h in g.get("hooks", []) if not es_propio(h)]
+        for h in g.get("hooks", []):
+            if ruta(h) and any(set(p) <= set(";|&()") for p in partes(h)):
+                sys.exit("Esta orden de %s hace algo más; edítala a mano. No se cambió nada: %s" % (ajustes, h["command"]))
+        ajenos = [h for h in g.get("hooks", []) if not ruta(h)]
         if ajenos or len(ajenos) == len(g.get("hooks", [])):
             if "hooks" in g:
                 g["hooks"] = ajenos
@@ -110,9 +144,21 @@ def respaldar():
 
 
 def nombrado():
-    """Los ajustes que todavía nombran el hook: borrarlo bloquearía todo Bash."""
-    rutas = [os.path.join(base, n) for n in ("settings.json", "settings.local.json")]
-    return [r for r in rutas if os.path.exists(r) and ARCHIVO.encode() in open(r, "rb").read()]
+    """Los ajustes con un hook que aún lo ejecuta: borrarlo bloquearía todo Bash."""
+    encontrados = []
+    for nombre in ("settings.json", "settings.local.json"):
+        archivo = os.path.join(base, nombre)
+        if not os.path.exists(archivo):
+            continue
+        with open(archivo, encoding="utf-8", errors="replace") as f:
+            texto = f.read()
+        try:
+            texto = json.dumps(json.loads(texto).get("hooks"))
+        except (ValueError, AttributeError):
+            pass  # ilegible: se busca en todo el texto
+        if EN_HOOKS in texto:
+            encontrados.append(archivo)
+    return encontrados
 
 
 def main():
@@ -121,7 +167,8 @@ def main():
     (sacar if quitar else agregar)(datos)
     cambia = json.dumps(datos) != antes
 
-    os.makedirs(base, exist_ok=True)
+    if not quitar:
+        os.makedirs(base, exist_ok=True)
     temporal = preparar(datos, texto) if cambia else None
     try:
         # Al instalar, primero el archivo; al quitar, primero los ajustes: la

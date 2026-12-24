@@ -68,9 +68,49 @@ ok "si otro ajuste lo nombra, falla" test "$codigo" -ne 0
 ok "y no borra el archivo" test -f "$base/hooks/guarda-git.py"
 
 base="$tmp/movido"; mkdir -p "$base"
-echo '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 /no/existe/guarda-git.py"}]}]}}' >"$base/settings.json"
+echo '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python3.12 /no/existe/hooks/guarda-git.py"}]}]}}' >"$base/settings.json"
 instalar
-ok "corrige una entrada que apunta a otra carpeta" test "$(orden)" = "python3 -I $base/hooks/guarda-git.py"
+ok "corrige una entrada que apunta a otra carpeta" test "$(orden)" = "python3.12 $base/hooks/guarda-git.py"
+ok "la copia es ejecutable" test -x "$base/hooks/guarda-git.py"
+
+con_orden() { # $1 = carpeta, $2 = matcher, $3 = orden que ya estaba
+  base="$tmp/$1"; mkdir -p "$base"
+  jq -n --arg m "$2" --arg c "$3" '{hooks: {PreToolUse: [{matcher: $m, hooks: [{type: "command", command: $c}]}]}}' >"$base/settings.json"
+  cp "$base/settings.json" "$tmp/$1.json"
+}
+igual() { test "$(jq -S . "$base/settings.json")" = "$(jq -S . "$tmp/$1.json")"; }
+con_orden parecido Bash "python3 /yo/mi-guarda-git.py"
+instalar
+ok "un hook ajeno de nombre parecido se conserva al instalar" jq -e '[.hooks.PreToolUse[].hooks[].command] | length == 2 and .[0] == "python3 /yo/mi-guarda-git.py"' "$base/settings.json"
+ok "y al quitar" instalar --quitar
+ok "queda igual que antes" igual parecido
+con_orden compuesto Bash "python3 /x/hooks/guarda-git.py || true; auditar"
+instalar
+ok "de una orden compuesta solo cambia la ruta" test "$(orden)" = "python3 $base/hooks/guarda-git.py || true; auditar"
+cp "$base/settings.json" "$tmp/compuesto.json"; instalar --quitar; codigo=$?
+ok "quitar no borra una orden compuesta: falla" test "$codigo" -ne 0
+ok "y no cambia nada" igual compuesto
+ok "ni borra el archivo que usa" test -f "$base/hooks/guarda-git.py"
+con_orden otra-herramienta Write "python3 $tmp/otra-herramienta/hooks/guarda-git.py"
+instalar
+ok "si estaba para otra herramienta, agrega la de Bash" jq -e '[.hooks.PreToolUse[].matcher] == ["Write", "Bash"]' "$base/settings.json"
+ln -s "$tmp/por-enlace" "$tmp/otro-nombre"
+con_orden por-enlace Bash "python3 $tmp/otro-nombre/hooks/guarda-git.py"
+instalar
+ok "si ya lleva a la copia por un enlace, no la cambia" igual por-enlace
+con_orden varias "Edit|Bash" "python3 $tmp/varias/hooks/guarda-git.py"
+instalar
+ok "si ya cubría Bash, no agrega otra" igual varias
+base="$tmp/permiso"; mkdir -p "$base"
+echo '{"permissions": {"allow": ["Bash(python3 /x/hooks/guarda-git.py)"]}}' >"$base/settings.json"
+instalar
+ok "un permiso que lo nombra no impide quitarlo" instalar --quitar
+ok "y borra el archivo" test ! -e "$base/hooks/guarda-git.py"
+base="$tmp/nunca"
+ok "quitar sin haber instalado" instalar --quitar
+ok "no crea la carpeta" test ! -e "$base"
+instalar --otra; codigo=$?
+ok "una opción desconocida da error de uso" test "$codigo" -eq 2
 
 base="$tmp/seguidos"; mkdir -p "$base"; echo '{"original": true}' >"$base/settings.json"
 instalar; instalar --quitar; instalar; instalar --quitar

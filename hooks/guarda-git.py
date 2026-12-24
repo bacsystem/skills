@@ -19,18 +19,8 @@ import re
 import sys
 
 SHELLS = {"bash", "sh", "zsh", "dash"}
-# Programas que ejecutan a otro, con sus opciones que toman valor aparte
-ENVOLTORIOS = {
-    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group"},
-    "env": {"-u", "-C", "--unset", "--chdir"},
-    "command": set(),
-    "exec": {"-a"},
-    "nohup": set(),
-    "time": {"-f", "-o"},
-    "timeout": {"-s", "-k", "--signal", "--kill-after"},
-    "xargs": {"-n", "-P", "-I", "-L", "-s", "-d", "-E", "-a", "-J", "-R"},
-    "nice": {"-n"},
-}
+EJECUTAN = SHELLS | {"git", "eval"}
+ENVOLTORIOS = {"sudo", "env", "command", "exec", "nohup", "time", "timeout", "xargs", "nice"}
 CLAVES = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 ASIGNACION = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 GLOBALES_CON_VALOR = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
@@ -53,7 +43,7 @@ LARGAS_CON_VALOR = {
 }
 
 
-SEGUIDO = re.compile(r"[\w./:=,@%+~-]+")
+SEGUIDO = re.compile(r"[^\s;&|()<>'\"\\$`#]+")
 SEGUIDO_EN_COMILLAS = re.compile(r'[^"\\$`]+')
 
 
@@ -100,10 +90,10 @@ class Lector:
             elif c == "\n":
                 cerrar_comando()
                 self.i += 1
-                for delimitador, tabs, literal, dueno, desde in heredocs:
+                for delimitador, tabs, literal, desde in heredocs:
                     cuerpo = self.saltar_heredoc(delimitador, tabs)
                     en_linea = self.comandos[desde:]
-                    if lee_entrada(dueno) or any(map(lee_entrada, en_linea)):
+                    if any(map(lee_entrada, en_linea)):
                         self.comandos += leer_comandos(cuerpo)
                     elif not literal:
                         self.comandos += sustituciones(cuerpo)
@@ -132,7 +122,7 @@ class Lector:
                     if m:
                         literal = m.group(4) is None or m.group(0).endswith("\\" + m.group(4))
                         delimitador = m.group(2) or m.group(3) or m.group(4) or ""
-                        heredocs.append((delimitador, bool(m.group(1)), literal, comando, len(self.comandos)))
+                        heredocs.append((delimitador, bool(m.group(1)), literal, len(self.comandos)))
                         self.i = m.end()
                         continue
                 while self.i < len(t) and t[self.i] in "<>&|":
@@ -254,15 +244,9 @@ def sustituciones(texto):
     return lector.comandos
 
 
-def lee_entrada(palabras):
-    """¿Es un shell sin script, que ejecuta lo que le llega por la entrada?"""
-    nombre, args, _ = programa(palabras)
-    return nombre in SHELLS and ("-s" in args or all(a.startswith("-") for a in args))
-
-
-def guion_de_c(args):
-    """El texto que ejecuta `bash -c`, con opciones agrupadas o detrás de -c."""
-    con_c, i = False, 0
+def opciones_de_shell(args):
+    """(letras de las opciones cortas, lo que sigue a las opciones)"""
+    letras, i = "", 0
     while i < len(args) and args[i][:1] in ("-", "+") and len(args[i]) > 1:
         a = args[i]
         i += 1
@@ -271,9 +255,47 @@ def guion_de_c(args):
         if a in ("--rcfile", "--init-file"):
             i += 1
         elif not a.startswith("--"):
-            con_c = con_c or (a[0] == "-" and "c" in a)
+            letras += a
             i += a.lower().count("o")
-    return args[i] if con_c and i < len(args) else None
+    return letras, args[i:]
+
+
+def lee_entrada(palabras):
+    """¿Es un shell sin script, que ejecuta lo que le llega por la entrada?"""
+    nombre, args, _ = programa(palabras)
+    letras, resto = opciones_de_shell(args)
+    return nombre in SHELLS and ("s" in letras or not resto or resto[0] in ("-", "/dev/stdin"))
+
+
+def guion_de_c(args):
+    """El texto que ejecuta `bash -c`, con opciones agrupadas o detrás de -c."""
+    letras, resto = opciones_de_shell(args)
+    return resto[0] if "c" in letras and resto else None
+
+
+def envuelto(palabras, entorno):
+    """El programa que ejecuta un envoltorio como sudo o xargs.
+
+    No conoce las opciones de cada uno: la palabra que sigue a una opción puede
+    ser su valor, así que no cuenta como programa y se sigue buscando.
+    """
+    posible_valor = False
+    for i, p in enumerate(palabras):
+        nombre = os.path.basename(p)
+        if ASIGNACION.match(p):
+            entorno.append(p)
+        elif p.startswith("-"):
+            posible_valor = not re.search(r"=|\d$", p)
+        elif nombre in EJECUTAN:
+            siguiente = os.path.basename(palabras[i + 1]) if i + 1 < len(palabras) else ""
+            if not (posible_valor and siguiente in EJECUTAN):  # sudo -u git git push
+                return nombre, palabras[i + 1:], entorno
+            posible_valor = False
+        elif posible_valor or nombre in ENVOLTORIOS or re.match(r"[\d.]+[smhd]?$", p):
+            posible_valor = False
+        else:
+            return nombre, palabras[i + 1:], entorno
+    return "", [], entorno
 
 
 def programa(palabras):
@@ -285,11 +307,7 @@ def programa(palabras):
         if ASIGNACION.match(p):
             entorno.append(p)
         elif nombre in ENVOLTORIOS:
-            con_valor = ENVOLTORIOS[nombre]
-            while i + 1 < len(palabras) and palabras[i + 1].startswith("-"):
-                i += 2 if palabras[i + 1] in con_valor else 1
-            if nombre == "timeout":
-                i += 1  # la duración
+            return envuelto(palabras[i + 1:], entorno)
         elif p not in CLAVES:
             return nombre, palabras[i + 1:], entorno
         i += 1
@@ -378,29 +396,70 @@ def revisar(texto, nivel=0):
     return None
 
 
+def separar(texto):
+    """Corta en ; & | y saltos de línea que estén fuera de comillas, ${…} y $(…).
+
+    Si algo queda sin cerrar no corta: así a_ojo() bloquea de más.
+    """
+    partes, abiertos, inicio, i = [], [], 0, 0
+    while i < len(texto):
+        c, ultimo = texto[i], abiertos[-1] if abiertos else ""
+        if c == ultimo:
+            abiertos.pop()
+        elif ultimo == "'":
+            pass
+        elif c == "\\":
+            i += 1
+        elif c in "\"`":
+            abiertos.append(c)
+        elif c == "'" and ultimo != '"':
+            abiertos.append(c)
+        elif texto.startswith(("${", "$("), i):
+            i += 1
+            abiertos.append("}" if texto[i] == "{" else ")")
+        elif c == "(" and ultimo == ")":
+            abiertos.append(")")
+        elif not abiertos and c in ";&|\n":
+            partes.append(texto[inicio:i])
+            inicio = i + 1
+        i += 1
+    return [texto] if abiertos else partes + [texto[inicio:]]
+
+
+def nombra_atajo(palabras):
+    nombres = [os.path.basename(p) for p in palabras]
+    if "git" not in nombres:
+        return False
+    g = nombres.index("git")
+    args = palabras[g + 1:]
+    if any(map(salta_hooks_por_entorno, palabras[:g])) and CORREN_HOOKS & set(args):
+        return True
+    atajos = {"push": r"--force$|--m|-[a-z]*f|\+", "commit": r"-[abeiopqsvz]*n", "am": r"-[abeiopqsvz]*n"}
+    return any(
+        sub in args and any(re.match(atajo, p) for p in args[args.index(sub) + 1:])
+        for sub, atajo in atajos.items()
+    )
+
+
+A_OJO = re.compile(
+    r"--no-v(?!erb)|core\.hookspath['\"]?(?:=|\s+['\"]?/dev/null|\s+(?:''|\"\"))", re.I)
+
+
 def a_ojo(texto):
     """¿Nombra un atajo un comando que no se supo leer? Ante la duda, sí.
 
     Mira cada comando por separado, para no culpar a git de las opciones de otro.
     """
-    texto = texto.replace("\\\n", " ")
-    if re.search(r"\bgit\b", texto) and re.search(r"--no-v(?!erb)|core\.hookspath=", texto, re.I):
+    if not re.search(r"\bgit\b", texto):
+        return False
+    texto = texto.replace("\\\n", "")
+    if A_OJO.search(texto):
         return True
-    for comando in re.split(r"[;&|\n]", texto):
-        palabras = [p for p in re.split(r"[\s'\"(){}`]+", comando) if p]
-        nombres = [os.path.basename(p) for p in palabras]
-        if "git" not in nombres:
-            continue
-        g = nombres.index("git")
-        args = palabras[g + 1:]
-        if any(map(salta_hooks_por_entorno, palabras[:g])) and CORREN_HOOKS & set(args):
-            return True
-        if "push" in args and any(
-            re.match(r"--force$|--m|-[a-z]*f|\+\S", p) for p in args[args.index("push") + 1:]
-        ):
-            return True
-        for sub in ("commit", "am"):
-            if sub in args and any(re.match(r"-[abeiopqsvz]*n", p) for p in args[args.index(sub) + 1:]):
+    # Las redirecciones no separan comandos: 2>&1, &>log
+    for comando in separar(re.sub(r"&>|>&|<&|[<>]", " ", texto)):
+        # Una comilla puede partir una palabra (HUSKY='0') o rodearla (${F:+"-f"})
+        for comilla in ("", " "):
+            if nombra_atajo(re.split(r"[\s(){}`;&|]+", re.sub(r"[\\'\"]", comilla, comando))):
                 return True
     return False
 

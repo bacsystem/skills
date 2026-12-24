@@ -1,7 +1,8 @@
 name: Scripts
 
 # Corre los tests de los scripts de los skills (retro, docs-sync y la versión
-# de git-flow). Sin red: usan funciones cargadas con `source` o un `gh` falso.
+# de git-flow) y del hook guarda-git con su instalador. Sin red: usan
+# funciones cargadas con `source` o un `gh` falso.
 
 on:
   pull_request:
@@ -9,8 +10,12 @@ on:
       - retro/scripts/**
       - docs-sync/scripts/**
       - git-flow/scripts/**
+      - hooks/**
+      - scripts/instalar-hooks.sh
       - scripts/tests/test-retro-collect.sh
       - scripts/tests/test-docs-sync-check.sh
+      - scripts/tests/test-guarda-git.py
+      - scripts/tests/test-instalar-hooks.sh
       - .github/workflows/scripts.yml
   push:
     branches: [main]
@@ -18,8 +23,12 @@ on:
       - retro/scripts/**
       - docs-sync/scripts/**
       - git-flow/scripts/**
+      - hooks/**
+      - scripts/instalar-hooks.sh
       - scripts/tests/test-retro-collect.sh
       - scripts/tests/test-docs-sync-check.sh
+      - scripts/tests/test-guarda-git.py
+      - scripts/tests/test-instalar-hooks.sh
       - .github/workflows/scripts.yml
 
 permissions:
@@ -38,3 +47,7 @@ jobs:
         run: bash scripts/tests/test-docs-sync-check.sh
       - name: git-flow next-version.sh
         run: bash git-flow/scripts/test-next-version.sh
+      - name: hook guarda-git
+        run: python3 scripts/tests/test-guarda-git.py
+      - name: instalar-hooks.sh
+        run: bash scripts/tests/test-instalar-hooks.sh

@@ -55,6 +55,12 @@ desarrolladores por tecnología: `java-dev`, `go-dev`, `nextjs-dev`). Leen lo
 propio de cada proyecto de su archivo de contexto (`GEMINI.md`, `AGENTS.md` o `CLAUDE.md`). Detalle, contrato con el proyecto e
 instalación en [`agents/`](./agents).
 
+## Hooks
+
+[`guarda-git`](./hooks) es un hook opcional de Claude Code que bloquea `--no-verify` y
+`git push --force` antes de que se ejecuten. No lo instala `instalar.sh`: se agrega con
+`./scripts/instalar-hooks.sh` y se quita con `--quitar`.
+
 ## Estructura
 
 ```
@@ -65,6 +71,9 @@ skills/
 ├── agents/
 │   ├── README.md
 │   └── <nombre-agente>.md
+├── hooks/
+│   ├── README.md
+│   └── guarda-git.py
 └── <nombre-skill>/
     └── SKILL.md
 ```

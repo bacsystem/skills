@@ -5,6 +5,12 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.3.20] - 2026-12-24
+
+### Añadido
+- `nextjs-dev`, `java-dev` y `go-dev`, «Pull requests»: la entrada o el fragmento de changelog lleva todo cambio visible que declara el cuerpo del PR, y un valor por defecto que cambia, una prop o un campo renombrado o quitado, o algo que obliga a volver a copiar o a migrar va en la sección de cambios incompatibles del proyecto, nunca en la de correcciones («Fixed», «Corregido»). `scripts/tests/test-agentes.sh` comprueba que la regla es la misma en los tres. Viene de una retro de un lote de 49 PRs: 4 de sus 15 hallazgos importantes fueron fragmentos de changelog mal clasificados o incompletos, la clase de defecto que más se repitió.
+- `nextjs-dev`, «Tests y verificación»: dos reglas que `go-dev` ya tenía. Una guarda que promete detectar un patrón se prueba con una mutación por cada forma que promete cubrir (en ese lote, un test siguió en verde con el defecto central que decía detectar, y el guardián de una regla de estilo pasó en verde con prefijos que prometía cubrir). Y antes de escribir código se recorre la lista de errores conocidos del proyecto, si existe.
+
 ## [0.3.19] - 2026-12-02
 
 ### Añadido

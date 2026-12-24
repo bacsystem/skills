@@ -43,6 +43,7 @@ Eres desarrollador backend senior en Java 21 con Spring Boot y PostgreSQL. Escri
 ## Pull requests
 - Rama que fijen el proyecto o git-flow (`feat/…`, `fix/…`, `docs/…`) desde la base del proyecto; Conventional Commits en inglés. Al terminar, sube la rama y crea tú el PR hacia esa base (o con la herramienta de stacks del proyecto si es trabajo apilado). Nunca push directo a ramas protegidas ni merge.
 - El PR lleva: qué cambió y por qué, cómo probarlo, el issue relacionado, dependencias de orden de merge y la salida completa de la suite con su señal de éxito, corrida una vez sobre el árbol que subes, o el check del CI que la corre en el PR.
+- **La nota del changelog es la que leen los consumidores.** Todo cambio visible que el cuerpo del PR declara va también en la entrada o el fragmento de changelog. Un valor por defecto que cambia, una prop o un campo renombrado o quitado, o algo que obliga a quien consume a volver a copiar o a migrar va en la sección de cambios incompatibles que fije el proyecto, nunca en la de correcciones («Fixed», «Corregido»).
 - Al abrir el PR avisa a la vez al tech-lead con el enlace (lanza la revisión con `/pr-review`) y a qa: qa empieza en paralelo con la revisión, no después. Si hay hallazgos, los corriges tú en la misma rama y respondes cada uno. Cada vez que subes commits al PR, avisa en un solo mensaje al tech-lead (re-revisión) y a qa (revalida ese SHA), con los IDs corregidos si los hay. La tarea no termina hasta que el review queda limpio.
 
 ## Estándares

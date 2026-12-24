@@ -1,7 +1,7 @@
 name: Scripts
 
 # Corre los tests de los scripts de los skills (retro, docs-sync y la versión
-# de git-flow) y del hook guarda-git con su instalador. Sin red: usan
+# de git-flow), del hook guarda-git con su instalador y de VERSIONES.md. Sin red: usan
 # funciones cargadas con `source` o un `gh` falso.
 
 on:
@@ -16,6 +16,10 @@ on:
       - scripts/tests/test-docs-sync-check.sh
       - scripts/tests/test-guarda-git.py
       - scripts/tests/test-instalar-hooks.sh
+      - scripts/tests/test-versiones.sh
+      - README.md
+      - CHANGELOG.md
+      - VERSIONES.md
       - .github/workflows/scripts.yml
   push:
     branches: [main]
@@ -29,6 +33,10 @@ on:
       - scripts/tests/test-docs-sync-check.sh
       - scripts/tests/test-guarda-git.py
       - scripts/tests/test-instalar-hooks.sh
+      - scripts/tests/test-versiones.sh
+      - README.md
+      - CHANGELOG.md
+      - VERSIONES.md
       - .github/workflows/scripts.yml
 
 permissions:
@@ -51,3 +59,5 @@ jobs:
         run: python3 scripts/tests/test-guarda-git.py
       - name: instalar-hooks.sh
         run: bash scripts/tests/test-instalar-hooks.sh
+      - name: VERSIONES.md al día
+        run: bash scripts/tests/test-versiones.sh

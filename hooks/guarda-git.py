@@ -44,7 +44,7 @@ class Lector:
     """Separa un texto de shell en comandos (listas de palabras)."""
 
     def __init__(self, texto):
-        self.t = texto.replace("\\\n", "")
+        self.t = texto
         self.i = 0
         self.comandos = []
 
@@ -75,17 +75,21 @@ class Lector:
                 self.i += 1
                 cerrar_comando()
                 return
-            if c in " \t\r":
+            if t.startswith("\\\n", self.i):
+                self.i += 2
+            elif c in " \t\r":
                 cerrar_palabra()
                 self.i += 1
             elif c == "\n":
-                actual = comando
                 cerrar_comando()
                 self.i += 1
-                for delimitador, tabs, dueno in heredocs:
+                for delimitador, tabs, literal, dueno, desde in heredocs:
                     cuerpo = self.saltar_heredoc(delimitador, tabs)
-                    if programa(dueno if dueno else actual)[0] in SHELLS:
+                    en_linea = self.comandos[desde:]
+                    if programa(dueno)[0] in SHELLS or any(map(lee_entrada, en_linea)):
                         self.comandos += leer_comandos(cuerpo)
+                    elif not literal:
+                        self.comandos += sustituciones(cuerpo)
                 heredocs = []
             elif c == "#" and palabra is None:
                 while self.i < len(t) and t[self.i] != "\n":
@@ -109,7 +113,9 @@ class Lector:
                 if t.startswith("<<", self.i) and not t.startswith("<<<", self.i):
                     m = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|<>()'\"]+))").match(t, self.i)
                     if m:
-                        heredocs.append((m.group(2) or m.group(3) or m.group(4) or "", bool(m.group(1)), comando))
+                        literal = m.group(4) is None or m.group(0).endswith("\\" + m.group(4))
+                        delimitador = m.group(2) or m.group(3) or m.group(4) or ""
+                        heredocs.append((delimitador, bool(m.group(1)), literal, comando, len(self.comandos)))
                         self.i = m.end()
                         continue
                 while self.i < len(t) and t[self.i] in "<>&|":
@@ -152,7 +158,8 @@ class Lector:
                 return valor
             if c == "\\":
                 siguiente = t[self.i + 1:self.i + 2]
-                valor += siguiente if siguiente in '"\\$`' else "\\" + siguiente
+                if siguiente != "\n":
+                    valor += siguiente if siguiente in '"\\$`' else "\\" + siguiente
                 self.i += 2
             elif c in "$`":
                 valor += self.sustitucion()
@@ -168,6 +175,17 @@ class Lector:
             self.i += 2
             self.leer(")")
             return "$()"
+        if t.startswith("${", self.i):
+            self.i += 2
+            while self.i < len(t) and t[self.i] != "}":
+                if t[self.i] == '"':
+                    self.comillas_dobles()
+                elif t[self.i] in "$`":
+                    self.sustitucion()
+                else:
+                    self.i += 2 if t[self.i] == "\\" else 1
+            self.i += 1
+            return "${}"
         if t[self.i] == "`":
             m = re.compile(r"`((?:[^`\\]|\\.)*)`", re.S).match(t, self.i)
             if not m:
@@ -195,6 +213,39 @@ def leer_comandos(texto):
     lector = Lector(texto)
     lector.leer()
     return lector.comandos
+
+
+def sustituciones(texto):
+    """Comandos de $(…) y `…` en un heredoc sin comillas: el shell los ejecuta."""
+    lector = Lector(texto)
+    while lector.i < len(texto):
+        if texto[lector.i] in "$`":
+            lector.sustitucion()
+        else:
+            lector.i += 2 if texto[lector.i] == "\\" else 1
+    return lector.comandos
+
+
+def lee_entrada(palabras):
+    """¿Es un shell sin script, que ejecuta lo que le llega por la entrada?"""
+    nombre, args, _ = programa(palabras)
+    return nombre in SHELLS and all(a.startswith("-") for a in args)
+
+
+def guion_de_c(args):
+    """El texto que ejecuta `bash -c`, con opciones agrupadas o detrás de -c."""
+    con_c, i = False, 0
+    while i < len(args) and args[i][:1] in ("-", "+") and len(args[i]) > 1:
+        a = args[i]
+        i += 1
+        if a == "--":
+            break
+        if a in ("--rcfile", "--init-file"):
+            i += 1
+        elif not a.startswith("--"):
+            con_c = con_c or (a[0] == "-" and "c" in a)
+            i += a.lower().count("o")
+    return args[i] if con_c and i < len(args) else None
 
 
 def programa(palabras):
@@ -253,10 +304,10 @@ def revisar_git(args, entorno):
         elif a == "--":
             solo_rutas = True
         elif a.startswith("--"):
-            # git acepta prefijos sin ambigüedad: --no-veri, --no-verif
-            if len(a) >= len("--no-veri") and "--no-verify".startswith(a):
+            # git acepta prefijos sin ambigüedad; uno ambiguo ya da error en git
+            if len(a) >= len("--no-v") and "--no-verify".startswith(a):
                 return "--no-verify se salta los hooks del repo"
-            if sub == "push" and a in ("--force", "--mirror"):
+            if sub == "push" and (a == "--force" or (len(a) > 2 and "--mirror".startswith(a))):
                 return "git push %s sobrescribe la rama remota" % a
             if a in LARGAS_CON_VALOR:
                 i += 1
@@ -287,13 +338,17 @@ def revisar(texto, nivel=0):
         elif nivel < 5 and nombre == "eval":
             motivo = revisar(" ".join(args), nivel + 1)
         elif nivel < 5 and nombre in SHELLS:
-            for j, a in enumerate(args[:-1]):
-                if re.fullmatch(r"-[a-z]*c", a):
-                    motivo = revisar(args[j + 1], nivel + 1)
-                    break
+            motivo = revisar(guion_de_c(args) or "", nivel + 1)
         if motivo:
             return motivo
     return None
+
+
+ATAJO_A_OJO = re.compile(
+    r"--no-v(?!erb)|--force(?!-)|--m(?:i|\b)|core\.hookspath|\b(?:HUSKY|LEFTHOOK|SKIP|HUSKY_SKIP_HOOKS)="
+    r"|\bpush\b.*\s(?:-[a-z]*f|\+\S)|\b(?:commit|am)\b.*\s-[a-z]*n\b",
+    re.I | re.S,
+)
 
 
 def decidir(texto):
@@ -301,7 +356,7 @@ def decidir(texto):
         return revisar(texto)
     except (ValueError, RecursionError):
         # No se pudo leer: ante la duda, bloquea solo si nombra un atajo.
-        if re.search(r"\bgit\b", texto) and re.search(r"--no-veri|--force(?!-)|core\.hookspath", texto, re.I):
+        if re.search(r"\bgit\b", texto) and ATAJO_A_OJO.search(texto):
             return "no se pudo interpretar el comando y nombra un atajo de git"
         return None
 

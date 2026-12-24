@@ -5,6 +5,12 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.3.21] - 2026-12-24
+
+### Añadido
+- `pr-review`, *Security boundaries* (`references/production-readiness.md`): seis reglas nuevas, cada una con qué buscar y el test que la demuestra. Objeto buscado solo por id, sin comprobar el dueño o el tenant (IDOR); URL que controla el usuario, con la comprobación sobre la IP conectada y en cada redirección (SSRF); XML externo con el parser por defecto (XXE); deserialización que deja elegir el tipo; webhooks entrantes, con firma sobre los bytes crudos y sin efecto doble; y comprobaciones que ante un error deben denegar. Adaptadas en parte de affaan-m/ECC (MIT). La tabla de referencias de `SKILL.md` manda leerlas cuando el diff toca uno de esos casos.
+- `pr-review`, eje 5: **controles debilitados para llegar a verde**. Una regla de linter apagada, un umbral de cobertura más bajo, una supresión nueva, un test borrado o salteado, o un paso de CI quitado necesita una razón en el PR; sin ella es IMPORTANTE, o BLOQUEANTE si lo silenciado protege corrección, seguridad o datos. Los agentes de desarrollo ya lo tenían prohibido, pero la revisión no lo comprobaba.
+
 ## [0.3.19] - 2026-12-02
 
 ### Añadido

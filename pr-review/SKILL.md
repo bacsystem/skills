@@ -199,7 +199,7 @@ whole file.
 | Reference | Read when |
 |---|---|
 | `language-idioms.md` | Every review, **only the section** for the language or framework in the diff (Go, Python, TypeScript/React/Next.js, Java/Spring); none if no section matches. |
-| `production-readiness.md` | The diff touches migrations or schema, an API or serialized contract, configuration or environment, auth/sessions/cookies, **a new endpoint or page** (*Security boundaries*: rate limit and security headers, which apply because of what the diff leaves out), a document or contract another system validates, agent or CI config (`.claude/`, `.gemini/`, `.agents/`, `.github/workflows/`), deploy, error handling/retries/logging, queries or list endpoints, frontend, or dependencies — **only the sections touched**. |
+| `production-readiness.md` | The diff touches migrations or schema, an API or serialized contract, configuration or environment, auth/sessions/cookies, **a new endpoint or page** (*Security boundaries*: rate limit and security headers, which apply because of what the diff leaves out), **an object fetched by an id from the request, an outbound call to a URL the user supplies, XML parsing, deserialization or an inbound webhook** (*Security boundaries*), a document or contract another system validates, agent or CI config (`.claude/`, `.gemini/`, `.agents/`, `.github/workflows/`), deploy, error handling/retries/logging, queries or list endpoints, frontend, or dependencies — **only the sections touched**. |
 | `case-studies.md` | The diff touches authorization or credentials, money or a signed/sent decimal, persistence (state transitions, saves, upserts), an irreversible external call or an external contract, concurrency, mocks/fakes/fixtures or a comment claiming a fix; or you wrote the code. Also, by entry: *A test that passes — or fails — for the wrong reason* when you pick the key test to mutate (axis 5, *Tests discriminate*); *An acceptance criterion names a variant no test exercises* when a criterion names variants; *Defense in depth hides a single-layer regression* when a property (auth, validation, a constraint) is enforced in two layers; *The same value is stored in two spellings depending on the path* when a value reaches storage or a comparison by more than one route. Read only the entries whose trigger or title matches. |
 | `code-smells.md` | Before reporting a smell, a complexity finding or a "consider…" (at least *Often mis-flagged*). |
 | `re-review.md` | The PR was already reviewed (step 2). |
@@ -397,8 +397,22 @@ The axis that catches bugs. Don't read the change and judge whether it
   enters, authorization checks that cannot be bypassed, no injection-prone
   string building — and the shapes a diff-sized review tends to miss (guard
   parity across siblings, static keys, revocation, cookie origin, decoded
-  size, dependency egress): `references/production-readiness.md` (*Security
-  boundaries*, *Dependencies*) and `references/case-studies.md`.
+  size, dependency egress, ownership of the object, user-controlled URLs,
+  XML and deserialization defaults, webhook signatures, checks that fail
+  open): `references/production-readiness.md` (*Security boundaries*,
+  *Dependencies*) and `references/case-studies.md`.
+- **Checks weakened to get to green.** Look in the diff for a guard made
+  looser instead of the code fixed: a linter, formatter or type-checker rule
+  turned off or its scope narrowed, a lower coverage threshold, a new
+  suppression (`eslint-disable`, `@ts-ignore`, `//nolint`,
+  `@SuppressWarnings`), a test deleted, skipped (`test.skip`, `@Disabled`,
+  `t.Skip`) or with a softer assertion, a CI step removed or set to
+  `continue-on-error`. Each one needs a reason in the PR that holds without
+  "it was failing"; without it, IMPORTANT, and the blocking severity when what
+  went silent guards correctness, security or data. Restore the check and run
+  it: what it reports is the evidence. Not a finding: a test removed with the
+  feature it covered, a rule replaced by an equal or stricter one, or a
+  narrow suppression whose comment explains a real false positive.
 - Consistency with the repository's existing patterns — a PR that invents a
   parallel convention alongside an established one adds cost.
 - **What breaks after the merge** — migrations, API and data compatibility,

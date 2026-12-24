@@ -5,7 +5,8 @@
 #  (c) el name coincide con el nombre del archivo;
 #  (d) las frases comunes de «Arranque» están literales;
 #  (e) las reglas de seguridad de cada rol están literales y completas dentro de «Límites»;
-#  (f) los roles que abren PR tienen «## Pull requests» con el aviso común.
+#  (f) los roles que abren PR tienen «## Pull requests» con el aviso común;
+#  (g) los desarrolladores tienen en «## Pull requests» la regla común del changelog.
 # Los comentarios HTML (<!-- … -->) se quitan antes de (d), (e) y (f): una regla
 # comentada no cuenta. README.md no es un agente y se ignora.
 # Uso: scripts/tests/test-agentes.sh [carpeta]
@@ -68,6 +69,9 @@ seguridad() {
 abre_pr=" go-dev java-dev nextjs-dev devops "
 aviso_pr='- Al abrir el PR avisa a la vez al tech-lead con el enlace (lanza la revisión con `/pr-review`) y a qa: qa empieza en paralelo con la revisión, no después. Si hay hallazgos, los corriges tú en la misma rama y respondes cada uno. Cada vez que subes commits al PR, avisa en un solo mensaje al tech-lead (re-revisión) y a qa (revalida ese SHA), con los IDs corregidos si los hay. La tarea no termina hasta que el review queda limpio.'
 
+desarrollo=" go-dev java-dev nextjs-dev "
+regla_changelog='- **La nota del changelog es la que leen los consumidores.** Todo cambio visible que el cuerpo del PR declara va también en la entrada o el fragmento de changelog. Un valor por defecto que cambia, una prop o un campo renombrado o quitado, o algo que obliga a quien consume a volver a copiar o a migrar va en la sección de cambios incompatibles que fije el proyecto, nunca en la de correcciones («Fixed», «Corregido»).'
+
 ref=""; ref_txt=""; n=0
 for f in "$dir"/*.md; do
   [ -e "$f" ] || continue
@@ -125,6 +129,13 @@ for f in "$dir"/*.md; do
       else
         printf '%s\n' "$pr" | grep -qxF -- "$aviso_pr" || falla "$base: el aviso al abrir el PR difiere del común"
       fi ;;
+  esac
+
+  # (g) los desarrolladores: regla común del changelog en «Pull requests».
+  case "$desarrollo" in
+    *" $base "*)
+      printf '%s\n' "$limpio" | seccion "## Pull requests" | grep -qxF -- "$regla_changelog" \
+        || falla "$base: la regla del changelog en «Pull requests» difiere de la común" ;;
   esac
 done
 

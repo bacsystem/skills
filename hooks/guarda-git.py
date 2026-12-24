@@ -162,13 +162,13 @@ class Lector:
                     valor += siguiente if siguiente in '"\\$`' else "\\" + siguiente
                 self.i += 2
             elif c in "$`":
-                valor += self.sustitucion(True)
+                valor += self.sustitucion()
             else:
                 valor += c
                 self.i += 1
         raise ValueError("comilla sin cerrar")
 
-    def sustitucion(self, en_comillas=False):
+    def sustitucion(self):
         """$(…) y `…` ejecutan comandos: se leen aparte. Lo demás es texto."""
         t = self.t
         if t.startswith("$(", self.i):
@@ -176,19 +176,12 @@ class Lector:
             self.leer(")")
             return "$()"
         if t.startswith("${", self.i):
-            self.i += 2
-            while self.i < len(t) and t[self.i] != "}":
-                if t[self.i] == "'" and not en_comillas:
-                    self.i = t.index("'", self.i + 1) + 1
-                elif t[self.i] == '"':
-                    self.comillas_dobles()
-                elif t[self.i] in "$`":
-                    self.sustitucion(en_comillas)
-                else:
-                    self.i += 2 if t[self.i] == "\\" else 1
-            if self.i >= len(t):
-                raise ValueError("${ sin cerrar")
-            self.i += 1
+            # Con comillas o sustituciones dentro, las reglas cambian según el
+            # operador: no se adivina, decide el chequeo a ojo de decidir().
+            m = re.compile(r"\$\{[^}'\"\\`$]*\}").match(t, self.i)
+            if not m:
+                raise ValueError("${ que no se sabe leer")
+            self.i = m.end()
             return "${}"
         if t[self.i] == "`":
             m = re.compile(r"`((?:[^`\\]|\\.)*)`", re.S).match(t, self.i)
@@ -224,7 +217,7 @@ def sustituciones(texto):
     lector = Lector(texto)
     while lector.i < len(texto):
         if texto[lector.i] in "$`":
-            lector.sustitucion(True)
+            lector.sustitucion()
         else:
             lector.i += 2 if texto[lector.i] == "\\" else 1
     return lector.comandos
@@ -350,7 +343,7 @@ def revisar(texto, nivel=0):
 
 ATAJO_A_OJO = re.compile(
     r"--no-v(?!erb)|--force(?!-)|--m(?:i|\b)|core\.hookspath|\b(?:HUSKY|LEFTHOOK|SKIP|HUSKY_SKIP_HOOKS)="
-    r"|\bpush\b.*\s(?:-[a-z]*f|\+\S)|\b(?:commit|am)\b.*\s-[a-z]*n\b",
+    r"|\bpush\b.*[\s'\"](?:-[a-z]*f|\+\S)|\b(?:commit|am)\b.*[\s'\"]-[a-z]*n\b",
     re.I | re.S,
 )
 

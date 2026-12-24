@@ -83,6 +83,13 @@ BLOQUEA = [
     "echo ${x:-'\"'}; git push --force #\"",
     "echo \"${x:-'}\"; git push --force #'",
     "echo ${x:-a\ngit push --force",
+    "echo ${x:-$'\\''}; git push --force #'}",
+    "echo \"${x#'}'}\"; git push --force #'\"",
+    'git push origin "+main"\necho ${x',
+    "git push origin '-f'\necho ${x",
+    'git commit "-n"\necho ${x',
+    'git push origin "+main"\ncat <<EOF\n${x\nEOF',
+    'echo "${rama}" && git push --force',
     # No se puede leer, pero nombra un atajo
     'git push -uf "sin cerrar',
     'git push --mirror "sin cerrar',
@@ -137,7 +144,7 @@ PASA = [
     "cat > nota.md <<EOF && bash prueba.sh\ngit push --force\nEOF",
     "bash prueba.sh -c 'git push --force'",
     "bash -- -c 'git push --force'",
-    'git commit -m "${x:-"; git push --force "}"',
+    'git commit -m "${rama}: ${x:-nada}" && git push',
     'git commit -m "${x:-"y z"}" && git push',
     'git commit -m "sin cerrar',
 ]

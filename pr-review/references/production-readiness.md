@@ -156,6 +156,55 @@ rule that another system enforces:
   the URL, an embedded third-party widget or an admin screen depends on
   `Referrer-Policy`, CSP/`frame-ancestors` and HSTS being set somewhere; if
   the app sets none, that is the finding, not the page.
+- **An object looked up by id alone (IDOR).** A path, query or body id reaches
+  `findById` and nothing ties the row to the caller's user or tenant: being
+  logged in is not being the owner. Check every verb and the nested ids (a
+  parent that is the caller's, a child that is not), and any row-level
+  policy that already covers it. The test uses a second user or tenant and
+  sees the rejection on read, update and delete, with the row unchanged.
+- **A URL or host the user controls (SSRF)**: callback URLs, import by link,
+  image proxies, PDF renderers that load remote content. Prefer a fixed list
+  of hosts. When any host must be allowed: only the needed schemes; private,
+  loopback, link-local (cloud metadata lives at `169.254.169.254`) and
+  unspecified addresses rejected, in IPv4, IPv6 and IPv4 written as IPv6
+  (`::ffff:10.0.0.1`); the check made on the address actually connected to,
+  since a name can resolve differently the second time; and repeated on every
+  redirect, with credentials dropped when the origin changes. `0.0.0.0` and
+  `::` can reach services on the same host and pass helpers that only ask for
+  private or loopback (Go's `IsPrivate`, `IsLoopback`). Tests: an internal
+  address, `0.0.0.0`, and a public URL that redirects to an internal one.
+- **XML from outside parsed with default settings (XXE).** Many parsers,
+  Java's `DocumentBuilderFactory`, `SAXParserFactory` and `XMLInputFactory`
+  among them, resolve external entities unless told not to: a document can
+  read server files or call internal hosts. Look for DTDs disabled
+  (`disallow-doctype-decl`, or `SUPPORT_DTD` off) in the factory that parses
+  it, including schema validation and transforms. Some parsers never resolve
+  them (Go's `encoding/xml`): check the default before reporting. The test
+  sends a `DOCTYPE` with an external entity and sees it rejected or left
+  unresolved.
+- **Untrusted data that chooses the type to build.** Java `ObjectInputStream`,
+  Jackson default typing or `@JsonTypeInfo(use = Id.CLASS)`, Python `pickle`
+  or `yaml.load` with an unsafe loader, over a request, a queue, a cache or
+  an uploaded file, can run code. It should be a data-only format into a
+  known type, or a closed list of subtypes. The test sends a type outside the
+  list.
+- **Inbound webhooks prove who sent them, once.** The signature is computed
+  over the raw bytes received (re-serialized JSON does not match), compared
+  in constant time and checked before any effect; a signed timestamp, if the
+  provider sends one, has a tolerance; and the event id is stored under a
+  unique constraint, because providers redeliver. Tests: an altered body, an
+  old timestamp, and the same event twice with a single effect.
+- **A check that fails must deny.** An exception, a timeout or a missing value
+  inside an authorization, signature, quota or license check must not end in
+  "allowed": a `catch` that returns `true` or calls the next handler, an
+  empty role list read as unrestricted, a secret that is unset and skips the
+  verification. The test makes the dependency fail and sees the rejection.
+  Failing open on purpose (a rate limiter whose store is down) needs the
+  reason written down and a metric.
+
+The rules from *An object looked up by id alone* on are adapted in part from
+the `security-reviewer` agent and the `agent-security-hardening` skill of
+[affaan-m/ECC](https://github.com/affaan-m/ECC) (MIT License).
 
 ## Agent and CI configuration
 

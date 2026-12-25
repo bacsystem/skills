@@ -1,0 +1,72 @@
+---
+name: publicar-repo
+description: Use before making a private repository public, or before creating a public repo from local code — "hazlo público", "publica este repo", "open source this", "¿puedo abrir este repo?", "make it public" — and to check what a repo that is already public exposes. Looks for secrets in files and full history, files that must not ship, personal and client data, and what GitHub also exposes (issues, PRs, CI logs), and ends in APTO or NO APTO. Read-only.
+---
+
+# publicar-repo
+
+## Resumen
+
+Al hacer público un repo se publica **todo**: cada commit de cada rama y de cada PR, los correos de los autores, las issues, los comentarios y los logs de CI. Un dato borrado en el último commit sigue ahí.
+
+`scripts/revisar.py` lo recorre y termina en **APTO** o **NO APTO**. Solo lee: esta skill no borra, no reescribe el historial y no cambia la visibilidad.
+
+## Flujo
+
+1. **Requisitos.** `git`, `gitleaks` y, para un repo de GitHub, `gh` con sesión iniciada. Si falta uno, dilo y propón instalarlo (`brew install gitleaks`); no lo sustituyas por una búsqueda a mano.
+2. **Lista de términos privados.** `~/.config/publicar-repo/terminos.txt`: un cliente, proyecto o nombre de persona por línea. Vive fuera del repo, porque dentro sería la fuga. Si no existe, pide los términos al usuario y créala; no los inventes ni sigas sin ella. No copies la lista a un issue, un PR ni un commit.
+3. **Corre la revisión.**
+   ```bash
+   python3 <carpeta-de-este-skill>/scripts/revisar.py <owner/repo>        # lo que está en GitHub
+   python3 <carpeta-de-este-skill>/scripts/revisar.py --local <carpeta>   # todavía no está en GitHub
+   ```
+   Con un repo que ya está en GitHub usa siempre la primera forma: la segunda no ve issues, PR ni logs.
+4. **Presenta el resultado**: primero lo que bloquea, luego lo que hay que decidir. Exit 0 es APTO, 1 es NO APTO y **2 es que algo no se pudo revisar**: arregla la causa y repite, nunca lo cuentes como limpio.
+5. **Resuelve cada hallazgo** (abajo) y vuelve a correrla hasta que dé APTO.
+6. **La publicación la hace el usuario**, o tú solo si te lo pide después de ver el APTO. Si entra un commit, un comentario o una corrida de CI nueva, se revisa otra vez.
+
+## Qué hacer con cada hallazgo
+
+| Nivel | Qué es | Salida |
+|---|---|---|
+| **Bloquea** | Secreto, archivo de claves o respaldo, volcado de base de datos | Si es real: **rotarlo primero**, después sacarlo. Si no lo es: descartarlo como falso positivo |
+| **Lo decides tú** | Correo, ruta personal, RUC, IP o host interno, término privado, archivo que hay que abrir (PDF, imagen, zip), adjunto o artefacto que no se leyó | El usuario decide **uno por uno**: se publica o se saca |
+| **Aviso** | Licencia, README, protección de la rama, ajustes de GitHub | No bloquea |
+
+Las decisiones van en `~/.config/publicar-repo/<owner>--<repo>.decisiones`, una por línea, con el ID del reporte y la razón:
+
+```
+c6b7807e44 RUC público de SUNAT, sale como ejemplo
+9f0a11b2c3 falso positivo: clave de ejemplo de la documentación
+```
+
+- Sin razón, no cuenta. Lo que bloquea solo se descarta con `falso positivo: <por qué>`, y antes hay que abrir el lugar y comprobarlo.
+- La decisión es del usuario. No escribas una línea que no haya aprobado, ni apruebes varias juntas porque «parecen iguales».
+- Al enseñar un secreto, di la regla y el lugar, nunca el valor.
+
+## Sacar algo del historial
+
+Borrarlo en un commit nuevo no sirve. Hay dos salidas, y las dos las decide el usuario:
+
+- **Repo nuevo con un solo commit** (recomendada): se publica una copia del estado actual ya limpio y el repo original sigue privado. No arrastra historial, PR, issues ni logs. Revisa la copia con `--local` antes de subirla.
+- **Reescribir el historial** (`git filter-repo`): conserva los commits, pero cambia todos los SHA y obliga a volver a clonar. Los commits de PR viejos siguen en GitHub (`refs/pull/*`) y solo el soporte de GitHub los quita.
+
+Si el repo **ya es público**, un secreto encontrado está comprometido aunque se borre: rotarlo es lo primero.
+
+## Límites
+
+- No lee imágenes, PDF ni documentos de Office: los lista para abrirlos a mano. `gitleaks` sí abre los `.zip` y similares.
+- `gitleaks` salta archivos de dependencias como `package-lock.json`. Si el proyecto usa un registro privado, revísalos a mano.
+- No ve el historial de ediciones de issues y comentarios, que también es público, ni las imágenes pegadas en ellos.
+- No busca nombres de personas, teléfonos ni DNI por su cuenta: agrégalos a la lista de términos.
+- Un secreto sin forma reconocible (una contraseña corta en una frase) puede escaparse. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».
+
+## Errores comunes
+
+| Error | Qué hacer |
+|---|---|
+| Revisar solo los archivos actuales | Se publica todo el historial: usa el script |
+| Borrar el secreto y darlo por resuelto | Rotarlo primero; sigue en el historial |
+| Tomar un exit 2 como «sin hallazgos» | Falta revisar algo: arregla la causa y repite |
+| Guardar la lista de términos en el repo | Va en `~/.config/publicar-repo/` |
+| Fiarse de `gitleaks` a secas | Devuelve «sin fugas» si la carpeta no existe, y obedece las excepciones del propio repo |

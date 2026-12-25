@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+"""Tests de publicar-repo/scripts/revisar.py. Sin red: repos temporales y un `gh` falso.
+
+Uso: python3 scripts/tests/test-publicar-repo.py [ruta de revisar.py]
+Necesita git y gitleaks de verdad. Los secretos se inventan al correr y los datos
+personales se arman por partes: escritos aquí serían un hallazgo en este mismo repo.
+"""
+import base64
+import io
+import json
+import os
+import random
+import re
+import shutil
+import string
+import subprocess
+import sys
+import tempfile
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[2]
+SCRIPT = str(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else RAIZ / "publicar-repo/scripts/revisar.py")
+CORREO = "ana" + "@" + "ventas-peru.pe"
+RUC = "2010007" + "0970"
+RUTA = "/Use" + "rs/ana"
+IP = "192." + "168.7.20"
+
+GH_FALSO = """#!%s
+import json, os, sys
+args = sys.argv[1:]
+if args[:2] == ["auth", "git-credential"]:
+    sys.exit(0)
+ruta = "graphql" if args[1] == "graphql" else args[1].split("?")[0]
+r = json.load(open(os.environ["GH_DATOS"])).get(ruta)
+if r is None:
+    sys.stderr.write("gh: Not Found (HTTP 404)\\n"); sys.exit(1)
+if isinstance(r, dict) and "error" in r:
+    sys.stderr.write("gh: fallo (HTTP %%s)\\n" %% r["error"]); sys.exit(1)
+if isinstance(r, dict) and "archivo" in r:
+    sys.stdout.buffer.write(open(r["archivo"], "rb").read()); sys.exit(0)
+print(json.dumps([r] if "--slurp" in args else r))
+""" % sys.executable
+
+
+def token():
+    return "gh" + "p_" + "".join(random.SystemRandom().choice(string.ascii_letters + string.digits) for _ in range(36))
+
+
+class Caso:
+    def __init__(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="test-publicar-"))
+        self.repo = self.dir / "repo"
+        self.casa = self.dir / "casa"
+        self.tmp = self.dir / "tmp"
+        for d in (self.casa, self.tmp, self.dir / "bin"):
+            d.mkdir()
+        self.terminos = self.dir / "terminos.txt"
+        self.terminos.write_text("# clientes\nAcmé\nXYZ\n", encoding="utf-8")
+        self.decisiones = self.dir / "decisiones"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITLEAKS"))}
+        self.env.update(HOME=str(self.casa), TMPDIR=str(self.tmp), GIT_CONFIG_NOSYSTEM="1")
+        for quien in ("AUTHOR", "COMMITTER"):
+            self.env["GIT_%s_NAME" % quien] = "Prueba"
+            self.env["GIT_%s_EMAIL" % quien] = "prueba@example.com"
+        self.git("init", "-q", "-b", "main", str(self.repo), cwd=self.dir)
+        self.commit({"README.md": "# hola\n"})
+
+    def git(self, *args, cwd=None, **env):
+        return subprocess.run(
+            ["git", *args], cwd=str(cwd or self.repo), env=dict(self.env, **env), check=True, stdout=subprocess.PIPE
+        ).stdout.decode()
+
+    def commit(self, archivos, mensaje="cambio", borrar=(), **env):
+        for nombre, datos in archivos.items():
+            p = self.repo / nombre
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(datos if isinstance(datos, bytes) else datos.encode())
+        for nombre in borrar:
+            (self.repo / nombre).unlink()
+        self.git("add", "-A", "-f")
+        self.git("commit", "-q", "--allow-empty", "-m", mensaje, **env)
+
+    def correr(self, *args):
+        base = ["--terminos", str(self.terminos), "--decisiones", str(self.decisiones)]
+        r = subprocess.run(
+            [sys.executable, SCRIPT, *(args or ("--local", str(self.repo))), *base],
+            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        self.salida = r.stdout.decode("utf-8", "replace")
+        assert not list(self.tmp.glob("publicar-repo-*")), "quedó la copia temporal"
+        ultima = self.salida.strip().splitlines()[-1]
+        assert (r.returncode == 0) == (ultima == "APTO"), "exit y veredicto no coinciden:\n" + self.salida
+        return r.returncode
+
+    def espera(self, codigo, *textos, args=()):
+        obtenido = self.correr(*args)
+        assert obtenido == codigo, "exit %d, esperaba %d:\n%s" % (obtenido, codigo, self.salida)
+        for t in textos:
+            assert t in self.salida, "falta %r en:\n%s" % (t, self.salida)
+
+    def sin(self, *textos):
+        for t in textos:
+            assert t not in self.salida, "sobra %r en:\n%s" % (t, self.salida)
+
+    def github(self, **cambios):
+        """Un repo de GitHub falso, limpio salvo lo que diga `cambios` (ruta con __ por /)."""
+        base = "repos/o/r"
+        datos = {
+            base: dict(default_branch="main", visibility="private", license={"key": "mit"}, has_wiki=False, has_discussions=False),
+            base + "/readme": {}, base + "/branches/main/protection": {},
+            base + "/actions/artifacts": {"total_count": 0, "artifacts": []},
+            base + "/actions/runs": {"total_count": 0, "workflow_runs": []},
+        }
+        for lista in ("issues", "issues/comments", "pulls/comments", "comments", "labels", "milestones", "releases"):
+            datos["%s/%s" % (base, lista)] = []
+        for ruta, valor in cambios.items():
+            clave = "graphql" if ruta == "graphql" else (base + "/" + ruta.replace("__", "/")).rstrip("/")
+            if clave == base:
+                datos[base].update(valor)
+            else:
+                datos[clave] = valor
+        (self.dir / "gh.json").write_text(json.dumps(datos))
+        gh = self.dir / "bin" / "gh"
+        gh.write_text(GH_FALSO)
+        gh.chmod(0o755)
+        self.env.update(
+            PATH="%s:%s" % (gh.parent, self.env["PATH"]), GH_DATOS=str(self.dir / "gh.json"), GIT_CONFIG_COUNT="2",
+            GIT_CONFIG_KEY_0="url.%s.insteadOf" % self.repo, GIT_CONFIG_VALUE_0="https://github.com/o/r.git",
+            GIT_CONFIG_KEY_1="url.%s.insteadOf" % (self.dir / "wiki"), GIT_CONFIG_VALUE_1="https://github.com/o/r.wiki.git",
+        )
+
+    def zip(self, **archivos):
+        ruta = self.dir / "logs.zip"
+        with zipfile.ZipFile(ruta, "w") as z:
+            for nombre, texto in archivos.items():
+                z.writestr(nombre + ".txt", texto)
+        return {"archivo": str(ruta)}
+
+    def ids(self):
+        return re.findall(r"^- ([0-9a-f]{10}) \[", self.salida, re.M)
+
+
+# --- Casos: cada función es un test ------------------------------------------
+
+
+def limpio(c):
+    c.commit({".env.example": "CLAVE=\n", "a.txt": "10.0.0 1.10.0.0.1 git@github.com:o/r.git /home/runner/x icon@2x.png 20123456789\n"})
+    c.espera(0, "2 commits")
+
+
+def secreto_vigente(c):
+    t = token()
+    c.commit({"src/conf.py": "a = 1\nclave = '%s'\n" % t})
+    c.espera(1, "Bloquea (1)", "github-pat", "src/conf.py (actual), línea 2")
+    c.sin(t, t[4:])
+
+
+def secreto_en_historial(c):
+    c.commit({"conf.py": token()})
+    c.commit({}, borrar=["conf.py"])
+    c.espera(1, "Bloquea (1)", "conf.py (historial, commit ")
+
+
+def secreto_en_otra_rama(c):
+    c.git("switch", "-q", "-c", "vieja")
+    c.commit({"conf.py": token()})
+    c.git("switch", "-q", "main")
+    c.espera(1, "conf.py (historial")
+
+
+def secreto_solo_en_tag(c):
+    c.git("switch", "-q", "--detach")
+    c.commit({"conf.py": token()})
+    c.git("tag", "v1")
+    c.git("switch", "-q", "main")
+    c.espera(1, "conf.py (historial")
+
+
+def secreto_solo_en_merge(c):
+    c.git("switch", "-q", "-c", "b")
+    c.commit({"b": "b"})
+    c.git("switch", "-q", "main")
+    c.commit({"c": "c"})
+    c.git("merge", "-q", "--no-ff", "--no-commit", "b")
+    c.commit({"conf.py": token()}, "merge")
+    c.commit({}, borrar=["conf.py"])
+    c.espera(1, "conf.py (historial")
+
+
+def archivo_del_primer_commit(c):
+    c.git("switch", "-q", "--orphan", "otra")
+    c.commit({"x/.env": "nada"})
+    c.git("switch", "-q", "main")
+    c.espera(1, "archivo que no debe publicarse] x/.env")
+
+
+def secreto_en_mensajes(c):
+    c.commit({}, "usa " + token())
+    c.git("tag", "-a", "v1", "-m", "clave " + token())
+    c.espera(1, "Bloquea (2)", "commit ", "tag ")
+
+
+def secreto_codificado(c):
+    c.commit({"a.txt": base64.b64encode(("token=" + token()).encode()).decode()})
+    c.espera(1, "github-pat")
+
+
+def secreto_en_zip(c):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("conf.txt", "token = " + token())
+    c.commit({"a.zip": b.getvalue()})
+    c.espera(1, "github-pat", "mirar a mano] 1 zip")
+
+
+def clave_en_url(c):
+    clave = "Zk9" + "qLm2wX"
+    c.commit({"a.yml": "db: postgres://app:%s@db.ventas-peru.pe/x\n" % clave, "b.yml": "db: postgres://app:${CLAVE}@localhost/x\n"})
+    c.espera(1, "Bloquea (1)", "clave-en-url", "a.yml")
+    c.sin(clave, "[correo]", "b.yml")
+
+
+def el_repo_no_puede_callar(c):
+    t = token()
+    c.commit({
+        "a.txt": t + " # gitleaks" + ":allow\n",
+        ".gitleaks.toml": "[allowlist]\npaths = ['''.*''']\n",
+        ".gitleaksignore": "a.txt:github-pat:1\n",
+    })
+    c.env["GITLEAKS_CONFIG"] = str(c.repo / ".gitleaks.toml")
+    c.espera(1, "github-pat")
+
+
+def misma_fuga_un_hallazgo(c):
+    t = token()
+    c.commit({"a.txt": "k=%s\n" % t})
+    c.commit({"a.txt": "otra\nk=%s\n" % t})
+    c.espera(1, "Bloquea (1)")
+    assert "(actual), línea 2; a.txt (historial" in c.salida, c.salida
+
+
+def archivos_peligrosos(c):
+    nombres = [".env", ".env.production", "x/llave.pem", "id_rsa", "credentials-prod.json", "datos.sql.gz", "app.sqlite", "x.bak"]
+    c.commit({n: "nada" for n in nombres})
+    c.commit({}, borrar=nombres)
+    c.espera(1, "Bloquea (%d)" % len(nombres), *nombres)
+
+
+def misma_version_dos_rutas(c):
+    c.commit({"a/nota.txt": "igual", "b/.env": "igual"})
+    c.espera(1, "[archivo que no debe publicarse] b/.env — b/.env (actual)")
+
+
+def volcado(c):
+    c.commit({"datos.txt": "--\n-- PostgreSQL database dump\n--\nCOPY x\n"})
+    c.espera(1, "volcado de base de datos] datos.txt")
+
+
+def datos_personales(c):
+    c.commit({"a.txt": "%s\n%s/repo\nRUC %s\nhttp://%s:80\nsrv.interno.%s\n" % (CORREO, RUTA, RUC, IP, "corp")})
+    c.espera(1, "Lo decides tú (5)", CORREO, RUTA, RUC, IP, "srv.interno.")
+
+
+def correo_del_autor(c):
+    c.commit({"a": "a"}, GIT_AUTHOR_EMAIL=CORREO)
+    c.espera(1, "[correo] " + CORREO, "commit ")
+
+
+def terminos(c):
+    c.git("branch", "feat/ACME-x")
+    c.commit({"a.txt": "proyecto para acme\n", "abcxyzdef.txt": "nada"})
+    c.espera(1, "Lo decides tú (1)", "término privado] Acmé", "nombres de ramas")
+    c.commit({"b.txt": "cliente xyz."})
+    c.espera(1, "Lo decides tú (2)", "término privado] XYZ")
+
+
+def termino_en_nombre(c):
+    c.commit({"docs/Acmé.md": "nada"})
+    c.espera(1, "término privado] Acmé")
+
+
+def utf16(c):
+    c.commit({"a.txt": ("correo " + CORREO).encode("utf-16")})
+    c.espera(1, CORREO)
+
+
+def binarios_y_opacos(c):
+    c.commit({"foto.png": b"\x89PNG\0", "contrato.pdf": "%PDF-1.4 texto"})
+    c.espera(1, "1 png", "1 pdf")
+    c.decisiones.write_text("".join("%s visto\n" % i for i in c.ids()))
+    c.espera(0, "ya decididos: 2")
+    c.commit({"foto.png": b"\x89PNG\0otra"})
+    c.espera(1, "2 png" if "2 png" in c.salida else "1 png")
+
+
+def lfs_y_submodulo(c):
+    c.commit({"g.bin": "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n"})
+    c.git("update-index", "--add", "--cacheinfo", "160000,%s,otro" % c.git("rev-parse", "HEAD").strip())
+    c.git("commit", "-q", "-m", "sub")
+    c.espera(1, "Git LFS", "submódulo", "otro")
+
+
+def decisiones(c):
+    c.commit({"a.txt": CORREO})
+    c.espera(1)
+    ident, = c.ids()
+    c.decisiones.write_text(ident + "\n")
+    c.espera(1)  # sin razón no cuenta
+    c.decisiones.write_text(ident + " es público\n")
+    c.espera(0, "ya decididos: 1")
+
+
+def un_secreto_no_se_acepta(c):
+    c.commit({"a.txt": token()})
+    c.espera(1)
+    ident, = c.ids()
+    for razon, codigo in (("ya lo sé", 1), ("falso positivo:", 1), ("falso positivo: ejemplo", 0)):
+        c.decisiones.write_text("%s %s\n" % (ident, razon))
+        c.espera(codigo)
+
+
+def sin_terminos(c):
+    c.commit({"a.txt": token()})
+    c.terminos.unlink()
+    c.espera(2, "lista de términos", "github-pat")
+
+
+def terminos_vacios(c):
+    c.terminos.write_text("# ninguno\n")
+    c.espera(0, "está vacía")
+
+
+def terminos_dentro_del_repo(c):
+    c.terminos = c.repo / "terminos.txt"
+    c.terminos.write_text("Acme\n")
+    c.espera(2, "dentro del repo")
+
+
+def gitleaks_que_no_sirve(c):
+    for cuerpo, texto in (
+        ("exit 1", "exit 1"),
+        ("exit 0", "exit 0"),
+        ("exit 10", "reporte"),
+        ('while [ $# -gt 0 ]; do [ "$1" = --report-path ] && echo "[]" > "$2"; shift; done; exit 10', "no está revisando"),
+    ):
+        g = c.dir / "bin" / "gitleaks"
+        g.write_text("#!/bin/sh\n%s\n" % cuerpo)
+        g.chmod(0o755)
+        c.env["PATH"] = "%s:%s" % (g.parent, os.environ["PATH"])
+        c.espera(2, texto)
+
+
+def sin_gitleaks(c):
+    (c.dir / "solo").mkdir()
+    os.symlink(shutil.which("git"), str(c.dir / "solo" / "git"))
+    c.env["PATH"] = str(c.dir / "solo")
+    c.espera(2, "falta gitleaks")
+
+
+def clon_parcial(c):
+    c.commit({"a": "a"})
+    c.git("clone", "-q", "--depth", "1", "file://%s" % c.repo, str(c.dir / "corto"), cwd=c.dir)
+    c.espera(2, "shallow", args=("--local", str(c.dir / "corto")))
+
+
+def no_es_repo(c):
+    c.espera(2, "no es un repo", args=("--local", str(c.casa)))
+
+
+def no_toca_el_repo(c):
+    antes = c.git("for-each-ref") + c.git("status", "--porcelain", "--ignored")
+    c.correr()
+    assert antes == c.git("for-each-ref") + c.git("status", "--porcelain", "--ignored")
+
+
+def cambios_sin_commit(c):
+    (c.repo / "nuevo").write_text("x")
+    c.espera(0, "cambios sin commit")
+
+
+def github_limpio(c):
+    c.github()
+    c.espera(0, "1 commits", args=("o/r",))
+
+
+def github_textos(c):
+    """Cada lugar de GitHub donde se escribe texto, uno por uno."""
+    lugares = dict(
+        issues=[{"number": 3, "title": "t", "body": "@"}],
+        issues__comments=[{"body": "@", "html_url": "https://github.com/o/r/issues/3#c1"}],
+        pulls__comments=[{"body": "@"}], comments=[{"body": "@"}], labels=[{"name": "l", "description": "@"}],
+        milestones=[{"title": "m", "description": "@"}], releases=[{"tag_name": "v1", "name": "", "body": "@"}],
+        pulls__5__reviews=[{"body": "@"}],
+    )
+    lugares[""] = {"description": "@"}
+    for ruta, valor in lugares.items():
+        t = token()
+        cambios = {ruta: json.loads(json.dumps(valor).replace("@", "clave " + t))}
+        if "reviews" in ruta:
+            cambios["issues"] = [{"number": 5, "title": "", "body": None, "pull_request": {}}]
+        c.github(**cambios)
+        c.espera(1, "Bloquea (1)", "github-pat", args=("o/r",))
+        c.sin(t)
+
+
+def github_debates(c):
+    def consulta(total):
+        nodo = {"number": 7, "title": "", "body": "", "comments": {"totalCount": total, "nodes": [
+            {"body": "", "replies": {"totalCount": 1, "nodes": [{"body": token()}]}}]}}
+        return {"data": {"repository": {"discussions": {"nodes": [nodo]}}}}
+    c.github(**{"": {"has_discussions": True}, "graphql": consulta(1)})
+    c.espera(1, "discussion #7", args=("o/r",))
+    c.github(**{"": {"has_discussions": True}, "graphql": consulta(2)})
+    c.espera(2, "más comentarios", args=("o/r",))
+
+
+def github_logs(c):
+    def corridas(*filas):
+        return {"total_count": len(filas), "workflow_runs": [dict(id=i, status=s) for i, s in filas]}
+    logs = c.zip(uno="clave %s\nip %s\n" % (token(), IP))
+    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__logs=logs)
+    c.espera(1, "log de CI, corrida 1, uno.txt", "1 logs de CI", args=("o/r",))
+    c.sin(IP)
+    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__logs={"error": 410})
+    c.espera(0, args=("o/r",))
+    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__logs={"error": 500})
+    c.espera(2, "logs de la corrida 1", args=("o/r",))
+    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__logs=[])
+    c.espera(2, "zip no se pudo abrir", args=("o/r",))
+    c.github(actions__runs=corridas((1, "in_progress")))
+    c.espera(2, "sin terminar", args=("o/r",))
+    c.github(actions__runs=corridas((2, "completed"), (1, "completed")), actions__runs__2__logs={"error": 410})
+    c.espera(1, "logs de CI sin leer] 1 corridas", args=("o/r", "--max-corridas", "1"))
+
+
+def github_adjuntos(c):
+    c.github(
+        releases=[{"tag_name": "v1", "name": "", "body": "", "assets": [{"name": "app.zip"}]}],
+        actions__artifacts={"artifacts": [{"id": 1, "name": "informe", "expired": False}, {"id": 2, "name": "viejo", "expired": True}]},
+    )
+    c.espera(1, "v1: app.zip", "artefacto de CI (no se leyó)] informe", args=("o/r",))
+    c.sin("viejo")
+
+
+def github_refs_de_pr(c):
+    c.git("switch", "-q", "-c", "x")
+    c.commit({"conf.py": token()})
+    c.git("update-ref", "refs/pull/9/head", "HEAD")
+    c.git("switch", "-q", "main")
+    c.git("branch", "-q", "-D", "x")
+    c.github()
+    c.espera(1, "conf.py (historial", args=("o/r",))
+
+
+def github_wiki(c):
+    c.github(**{"": {"has_wiki": True}})
+    c.espera(2, "wiki", args=("o/r",))  # no se pudo leer, y no porque no exista
+    c.git("clone", "-q", str(c.repo), str(c.dir / "wiki"), cwd=c.dir)
+    otro, c.repo = c.repo, c.dir / "wiki"
+    c.commit({"Home.md": token()})
+    c.repo = otro
+    c.espera(1, "wiki: Home.md", args=("o/r",))
+
+
+def github_que_falla(c):
+    for ruta in ("issues", "issues__comments", "releases", "actions__runs", "actions__artifacts"):
+        c.github(**{ruta: {"error": 403}})
+        c.espera(2, "gh api", args=("o/r",))
+
+
+def github_avisos(c):
+    c.github(**{"": {"license": None, "visibility": "public"}, "readme": {"error": 404}, "branches__main__protection": {"error": 404}})
+    c.espera(0, "licencia", "README", "esté protegida", "YA es público", args=("o/r",))
+
+
+def error_propio(c):
+    c.github(releases=[{"sin": "tag"}])
+    c.espera(2, "la revisión se cortó", args=("o/r",))
+
+
+def nombre_con_control(c):
+    c.commit({"a\x1b[2Jb.pem": "x"})
+    c.espera(1, "a?[2Jb.pem")
+    c.sin("\x1b")
+
+
+def probar(caso):
+    c = None
+    try:
+        c = Caso()
+        caso(c)
+        return None
+    except Exception as e:
+        return "%s: %s: %s" % (caso.__name__, type(e).__name__, e)
+    finally:
+        if c:
+            shutil.rmtree(str(c.dir), ignore_errors=True)
+
+
+NO_SON_CASOS = {"token", "probar"}
+CASOS = [f for n, f in list(globals().items()) if type(f) is type(probar) and f.__module__ == __name__ and n not in NO_SON_CASOS]
+
+if __name__ == "__main__":
+    if not shutil.which("gitleaks"):
+        sys.exit("FALLA: este test necesita gitleaks")
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 2)) as hilos:
+        fallas = [f for f in hilos.map(probar, CASOS) if f]
+    for f in fallas:
+        print("FALLA " + f)
+    print("%d de %d casos pasan" % (len(CASOS) - len(fallas), len(CASOS)))
+    sys.exit(1 if fallas else 0)

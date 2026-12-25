@@ -1,8 +1,8 @@
 name: Scripts
 
-# Corre los tests de los scripts de los skills (retro, docs-sync y la versión
-# de git-flow), del hook guarda-git con su instalador y de VERSIONES.md. Sin red: usan
-# funciones cargadas con `source` o un `gh` falso.
+# Corre los tests de los scripts de los skills (retro, docs-sync, publicar-repo y
+# la versión de git-flow), del hook guarda-git con su instalador y de VERSIONES.md. Los tests
+# no usan la red: cargan funciones con `source` o usan un `gh` falso.
 
 on:
   pull_request:
@@ -10,6 +10,7 @@ on:
       - retro/scripts/**
       - docs-sync/scripts/**
       - git-flow/scripts/**
+      - publicar-repo/scripts/**
       - hooks/**
       - scripts/instalar-hooks.sh
       - scripts/tests/test-retro-collect.sh
@@ -17,6 +18,7 @@ on:
       - scripts/tests/test-guarda-git.py
       - scripts/tests/test-instalar-hooks.sh
       - scripts/tests/test-versiones.sh
+      - scripts/tests/test-publicar-repo.py
       - README.md
       - CHANGELOG.md
       - VERSIONES.md
@@ -27,6 +29,7 @@ on:
       - retro/scripts/**
       - docs-sync/scripts/**
       - git-flow/scripts/**
+      - publicar-repo/scripts/**
       - hooks/**
       - scripts/instalar-hooks.sh
       - scripts/tests/test-retro-collect.sh
@@ -34,6 +37,7 @@ on:
       - scripts/tests/test-guarda-git.py
       - scripts/tests/test-instalar-hooks.sh
       - scripts/tests/test-versiones.sh
+      - scripts/tests/test-publicar-repo.py
       - README.md
       - CHANGELOG.md
       - VERSIONES.md
@@ -61,3 +65,15 @@ jobs:
         run: bash scripts/tests/test-instalar-hooks.sh
       - name: VERSIONES.md al día
         run: bash scripts/tests/test-versiones.sh
+      - name: instalar gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: publicar-repo revisar.py
+        run: python3 scripts/tests/test-publicar-repo.py

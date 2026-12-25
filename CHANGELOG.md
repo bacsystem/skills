@@ -5,6 +5,12 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.3.23] - 2026-12-24
+
+### Añadido
+- `VERSIONES.md`: la tabla de versiones sale del README, que se había quedado en la 0.3.4, y queda completa (faltaban la 0.2.10 y de la 0.3.5 a la 0.3.22) y sin el enlace roto de la 0.1.0, que no tiene tag. El README la enlaza.
+- `scripts/tests/test-versiones.sh`, en CI: falla si `VERSIONES.md` no tiene las mismas versiones y fechas que este archivo, en el mismo orden, o si el README no lo enlaza.
+
 ## [0.3.22] - 2026-12-24
 
 ### Añadido

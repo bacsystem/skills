@@ -6,7 +6,9 @@ Necesita git y gitleaks de verdad. Los secretos se inventan al correr y los dato
 personales se arman por partes: escritos aquí serían un hallazgo en este mismo repo.
 """
 import base64
+import importlib.util
 import io
+import itertools
 import json
 import os
 import random
@@ -319,10 +321,10 @@ def clave_que_empieza_por_numeros(c):
         c.commit({"%d.txt" % n: url % clave})
         c.espera(1, "Bloquea (%d)" % (n + 1), "%d.txt (actual)" % n)
         c.sin(clave[4:])
-    c.commit({"q.txt": "https://h.pe:443/a,postgres://app:%s@localhost/x" % clave[4:]})
+    c.commit({"q.txt": "https://h.pe:443/a,postgres:" + "//app:%s@localhost/x" % clave[4:]})
     c.espera(1, "Bloquea (5)", "q.txt (actual)")
     c.sin(clave[4:])
-    c.commit({"p.txt": "https://h.pe:8080/npm/paquete@latest http://localhost:3000/@x/y@1 http://localhost:${PORT}/@vite/client http://127.0.0.1:$PORT/npm/react@18 http://localhost:{puerto}/@x"})
+    c.commit({"p.txt": "https://h.pe:8080/npm/paquete@latest http://localhost:3000/@x/y@1 http://localhost:${PORT}/@vite/client http://127.0.0.1:$PORT/npm/react@18 http://localhost:{puerto}/@x http://$HOST:$PORT/pkg@1 http://${HOST}:${PORT}/pkg@1"})
     c.espera(1, "Bloquea (5)")
     c.sin("p.txt")
 
@@ -371,14 +373,74 @@ def secreto_en_el_nombre(c):
 
 
 def el_tapado_no_rompe_el_reporte(c):
-    c.commit({"docker/postgres/foto.png": "x", "a.yml": "postgres://app:postgres@localhost/x"})
+    c.commit({"docker/postgres/foto.png": "x", "a.yml": "postgres://app:" + "postgres@localhost/x"})
     c.espera(1, "docker/postgres/foto.png (actual)")
     c.sin("[secreto]/")
+    largo = "".join(random.SystemRandom().choice(string.ascii_lowercase) for _ in range(16))
+    c.commit({"d-%s/x.png" % largo: "x", "b.yml": "postgres://app:%s@localhost/x" % largo})
+    c.espera(1, "d-[secreto]/x.png")
+    c.sin(largo)
+
+
+def claves_en_minusculas(c):
+    clave = "Zk9" + "qLm2wX"
+    c.commit({"a.yml": "postgres://app:%s@localhost/x" % clave, "b.txt": clave + "@ventas-peru.pe"})
+    c.espera(1, "[correo] [secreto]@ventas-peru.pe")  # los correos se muestran en minúsculas
+    c.sin(clave)
+
+
+def muchos_hallazgos(c):
+    """El tiempo no puede crecer con el cuadrado de los hallazgos."""
+    c.commit({"a.txt": "".join("token = %s\n" % token() for _ in range(1500)), "b.csv": "".join("%d,ana%d@ventas-peru.pe\n" % (n, n) for n in range(40000))})
+    inicio = time.time()
+    c.espera(1, "Bloquea (1500)", "Lo decides tú (40000)")
+    assert time.time() - inicio < 25, "tardó %d s" % (time.time() - inicio)
 
 
 def linea_de_cada_dato(c):
     c.commit({"a.txt": "uno\n%s\ncontacto:%s\nde Acmé\n" % (CORREO, "beto@ventas-peru.pe")})
     c.espera(1, "%s — a.txt (actual), línea 2" % CORREO, "a.txt (actual), línea 3, columna 10", "Acmé — a.txt (actual), línea 4")
+
+
+def ni_desaparece_ni_se_ve(c):
+    """Con cualquier cosa pegada delante, un correo se avisa siempre; una clave se avisa y no se muestra."""
+    spec = importlib.util.spec_from_file_location("revisar", SCRIPT)
+    sys.dont_write_bytecode = True
+    r = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(r)
+    # La regla clave-en-url y sus excepciones, leídas de la configuración de gitleaks.
+    regla = re.compile(re.search(r"regex = '''(.*?)'''", r.GITLEAKS_TOML).group(1))
+    excepciones = [re.compile(e) for e in re.findall(r"^  '''(.*?)''',", r.GITLEAKS_TOML, re.M)]
+    puerto = re.compile(re.search(r"regexes = \['''(.*?)'''\]", r.GITLEAKS_TOML).group(1))
+    assert len(excepciones) == 2
+
+    def bloquea(texto):
+        return any(
+            not puerto.search(m.group()) and not any(e.search(m.group(1)) for e in excepciones) for m in regla.finditer(texto))
+
+    trozos = """ " ' ` < > </b> , ; = ( [ { } : / ? & # | \\" \\/ x 443 $P ${P} "k": http://h.pe https://h.pe:443
+        postgres://app: redis://c:6379 localhost mailto: <p>""".split() + [" "]
+    for largo in (1, 2, 3):
+        for delante in itertools.product(trozos, repeat=largo):
+            texto = "".join(delante) + CORREO
+            assert list(r.privados_en(texto, "archivo")) or bloquea(texto), "desaparece: " + texto
+    assert list(r.privados_en(":/\\/http://h.pe" + CORREO, "archivo"))
+    a, b = "zk9qlm", "wx2prt"
+    signos = "'\"<>`/\\#?&=,;:|()[]{}$%!*+~^.-_"
+    urls = ("postgres://app:%s@%s/x", "postgres://:%s@%s", "postgres:\\/\\/app:%s@%s", "https://u:%s@%s", "usuario:%s@%s", "usuario/%s@%s")
+    for dentro in ("%s", '"%s"', "'%s'", '{"u":"%s"}', "u=%s", "<a>%s</a>", "x %s y", "`%s`", "'http://h.pe:80','%s'"):
+        for url, medio, host in itertools.product(urls, signos, ("db.ventas-peru.pe", "localhost", "10.0.0.5")):
+            texto = dentro % (url % (a + medio + b, host))
+            visto = " ".join(v for _, v, _, _ in r.privados_en(texto, "archivo"))
+            assert a not in visto and b not in visto, "se ve: " + texto
+            assert visto or bloquea(texto) or url.startswith("usuario"), "no se avisa: " + texto
+    visto = [v for _, v, _, _ in r.privados_en("postgres://app:%s'x@%s@db.ventas-peru.pe/x" % (a, b), "archivo")]
+    assert visto and not any(a in v or b in v for v in visto), visto  # con una arroba dentro de la clave
+    for dentro, uno, otro in itertools.product(("%s", '"%s"', '{"u":"%s"}'), signos, signos):
+        texto = dentro % ("postgres://app:%s@db.ventas-peru.pe/x" % (a + uno + otro + b))
+        visto = " ".join(v for _, v, _, _ in r.privados_en(texto, "archivo"))
+        assert a not in visto and b not in visto, "se ve: " + texto
+        assert visto or bloquea(texto), "no se avisa: " + texto
 
 
 def claves_con_forma_de_correo(c):
@@ -398,7 +460,9 @@ def claves_con_forma_de_correo(c):
 
 def correos_pegados(c):
     for n, forma in enumerate((
-        '{"url":"https://tienda.pe","email":"%s"}', "mailto:%s", "<%s>", "a;%s", "correo=%s", "x https://tienda.pe %s", "uno\n%s"
+        '{"url":"https://tienda.pe","email":"%s"}', '{"url":"https://tienda.pe:443","email":"%s"}',
+        '{"url":"http://localhost:3000/x","email":"%s"}', "<a>http://tienda.pe:80</a><b> %s", "['redis://cache:6379','%s']",
+        "mailto:%s", "<%s>", "<b>%s</b>", "a;%s", "correo=%s", "x https://tienda.pe %s", "uno\n%s"
     )):
         correo = "ana%d@ventas-peru.pe" % n
         c.commit({"%d.txt" % n: forma % correo})
@@ -406,6 +470,8 @@ def correos_pegados(c):
     c.commit({"y.txt": '{"url":"http://localhost:3000","otra":"x"} {"r":["redis://cache:6379"],"v":"@x/y"} <b>http://a.pe:80</b>@z'})
     c.correr()
     c.sin("y.txt")
+    c.commit({"w.txt": "https://h.pe:$abc/def@otro.ventas-peru.pe"})
+    c.espera(1, "correo o clave] …@otro.ventas-peru.pe — w.txt")
     c.commit({"z.txt": "https://tienda.pe?m=otra@ventas-peru.pe"})
     c.espera(1, "correo o clave] …@ventas-peru.pe")
 

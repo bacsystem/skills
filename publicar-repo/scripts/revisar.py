@@ -15,6 +15,7 @@ Nunca imprime el valor de un secreto: solo la regla y el lugar.
 Necesita git, gitleaks y, para GitHub, gh con sesión iniciada.
 """
 import argparse
+import bisect
 import codecs
 import hashlib
 import io
@@ -57,7 +58,7 @@ regexes = [
 [[rules.allowlists]]
 # «https://host.pe:8080/ruta@x» es un puerto. Con otro esquema sería una clave que empieza por números.
 regexTarget = "match"
-regexes = ['''^https?:(?:\\?/){2}(?:localhost|[\w-]+(?:\.[\w-]+)+):(?:\d{1,5}|\$?\{[\w.]+\}|\$\w+|%[sd])\\?/[^\s:,;@]*@[\w.\[-]$''']
+regexes = ['''^https?:(?:\\?/){2}(?:localhost|[\w-]+(?:\.[\w-]+)+|\$\w+|\$\{\w+\}):(?:\d{1,5}|\$?\{[\w.]+\}|\$\w+|%[sd])\\?/[^\s:,;@]*@[\w.\[-]$''']
 """
 
 ARCHIVOS_PELIGROSOS = re.compile(
@@ -77,11 +78,12 @@ CORREO_NEUTRO = re.compile(
 )
 # Una clave con comillas, «<» o «>». Puede ser el final de un JSON compacto, así que no bloquea: se decide.
 POSIBLE_CLAVE = re.compile(
-    r"""([A-Za-z][\w+.-]{0,30}:(?:\\?/){2})[^\s:/@"'<>]{0,200}:(?!\d{1,5}(?:["'][,}\]);]|</))[^\s@"'<>]{0,200}["'<>][^\s@]{0,200}@([\w.\[-]+)"""
+    r"""([A-Za-z][\w+.-]{0,30}:(?:\\?/){2})[^\s:/@"'<>]{0,200}:(?!\d{1,5}(?:["'][,}\]);]|</))[^\s@"'<>]{0,200}["'<>]\S{0,400}@([\w.\[-]+)"""
 )
-URL_CON_CLAVE = re.compile(r""":(?:\\?/){2}[^\s:/@"'<>]*:[^\s@]*\Z""")
+# Lo mismo justo antes de un correo, salvo que sea un puerto: «"https://h.pe:443","correo":"…"».
+URL_CON_CLAVE = re.compile(r""":(?:\\?/){2}[^\s:/@"'<>]*:(?!\d{1,5}(?:["'][,}\]);]|</|\\?/))[^\s@]*\Z""")
 # Una clave de URL que ya cubre la regla clave-en-url: no se repite como correo.
-CLAVE_DE_URL = re.compile(r":(?:\\?/){2}[^\s:/@]*:(?!\d{1,5}\\?/)[^\s@]*\Z")
+CLAVE_DE_URL = re.compile(r"[A-Za-z0-9+.-]:(?:\\?/){2}[^\s:/@]*:(?!(?:\d{1,5}|\$?\{[\w.]+\}|\$\w+|%[sd])\\?/)[^\s@]*\Z")
 RUTA_PERSONAL = re.compile(r"(?:/Users/|/home/|[A-Za-z]:\\{1,2}Users\\{1,2})([A-Za-z0-9][\w.-]*)")
 USUARIOS_NEUTROS = set(
     "user users usuario username runner runneradmin you tu name nombre me shared public default "
@@ -201,10 +203,8 @@ class Informe:
 
     def agregar(self, nivel, clase, valor, lugares, clave=None):
         ident = huella(clase, clave if clave is not None else valor)
-        h = self.hallazgos.setdefault(ident, dict(nivel=nivel, clase=clase, valor=valor, lugares=[]))
-        for lugar in lugares:
-            if lugar not in h["lugares"]:
-                h["lugares"].append(lugar)
+        h = self.hallazgos.setdefault(ident, dict(nivel=nivel, clase=clase, valor=valor, lugares={}))
+        h["lugares"].update(dict.fromkeys(lugares))  # un dict: sin repetidos y en orden
 
 
 def anotar_fallo(informe, accion):
@@ -564,19 +564,21 @@ def revisar_secretos(tmp, piezas, informe):
         fugas = json.loads(Path(reporte).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise NoSePudo("gitleaks no dejó un reporte legible")
-    visto = False
-    for f in fugas:
+    visto, abierta = False, None
+    for f in sorted(fugas, key=lambda f: f["File"]):
         partes = os.path.relpath(f["File"], volcado).split(os.sep)
         if partes[0] == "cebo":
             visto = True
             continue
         n, linea = int(partes[0]), f["StartLine"]
+        if n != abierta:  # van en orden: cada pieza se parte en líneas una sola vez
+            abierta, lineas = n, [t.split("\n") for t in lecturas(piezas[n].datos, piezas[n].tipo)]
         dentro = ""
         if partes[1] == "t":
             linea += inicios["%d/%s" % (n, partes[2])] - 2
         elif "!" in f["File"]:
             dentro = " (dentro: %s)" % f["File"].split("!", 1)[1]
-        columna = "" if dentro else columna_de(piezas[n], linea, f["Secret"])
+        columna = "" if dentro else columna_de(lineas, linea, f["Secret"])
         lugares = ["%s%s, línea %d%s" % (l, dentro, linea, columna) for l in piezas[n].lugares]
         # El mismo secreto en varias versiones del archivo = un solo hallazgo.
         informe.agregar(BLOQUEA, "secreto", f["RuleID"], lugares, "\0".join((f["RuleID"], f["Match"], f["Secret"])))
@@ -585,10 +587,10 @@ def revisar_secretos(tmp, piezas, informe):
         raise NoSePudo("gitleaks no detectó el secreto de prueba: no está revisando")
 
 
-def columna_de(pieza, linea, secreto):
+def columna_de(lineas_por_lectura, linea, secreto):
     """Para distinguir dos secretos de una misma línea. Nada si el secreto venía codificado."""
-    for texto in lecturas(pieza.datos, pieza.tipo):
-        columna = "".join(texto.split("\n")[linea - 1 : linea]).find(secreto.split("\n")[0])
+    for lineas in lineas_por_lectura:
+        columna = "".join(lineas[linea - 1 : linea]).find(secreto.split("\n")[0])
         if columna >= 0:
             return ", columna %d" % (columna + 1)
     return ""
@@ -607,10 +609,10 @@ def privados_en(texto, tipo):
         # Lo que va pegado delante, sin pasar de un espacio ni de una comilla que abre.
         pegado = re.search(r"\S*\Z", texto[max(0, m.start() - 600) : m.start()]).group()
         antes = re.search(r"[^\"'<>`]*\Z", pegado).group()
-        if URL_CON_CLAVE.search(pegado) or re.search(r"\w[\"'`<]\Z", pegado):
-            antes = pegado
         if CLAVE_DE_URL.search(antes):
             continue
+        if URL_CON_CLAVE.search(pegado) or re.search(r"\w[\"'`<>]\Z", pegado) and not re.search(r"</?\w+>\Z", pegado):
+            antes = pegado
         if re.search(r"[:/\\]|[^,;=(\[{|&*]\Z", antes) and not antes.lower().endswith("mailto:"):
             # «usuario:clave@host» también tiene forma de correo: se avisa sin enseñarlo.
             yield "correo o clave", "…@" + m.group().rpartition("@")[2].lower(), m.group(), m.start()
@@ -661,12 +663,15 @@ def revisar_archivos_y_privados(piezas, terminos, informe):
             partes.append(("\n".join(p.nombres), False))
         for texto, con_linea in partes:
 
+            saltos = [m.start() for m in re.finditer("\n", texto)] if con_linea else []
+
             def lugares(posicion, con_columna=False):
                 if not con_linea:
                     return p.lugares
-                donde = ", línea %d" % (texto.count("\n", 0, posicion) + 1)
+                linea = bisect.bisect_left(saltos, posicion)
+                donde = ", línea %d" % (linea + 1)
                 if con_columna:
-                    donde += ", columna %d" % (posicion - texto.rfind("\n", 0, posicion))
+                    donde += ", columna %d" % (posicion - (saltos[linea - 1] if linea else -1))
                 return [l + donde for l in p.lugares]
 
             vistos = set()
@@ -718,13 +723,13 @@ def decidido(ident, h, decisiones):
 
 def imprimir(informe, decisiones, ruta_decisiones, alcance, todo):
     # Una palabra común («postgres») también sale en rutas que no enseñan nada.
-    secretos = sorted((s for s in informe.secretos if len(s) > 5 and not re.fullmatch(r"[a-z]+|[A-Z]+|[A-Z][a-z]+", s)), key=len, reverse=True)
+    comun = re.compile(r".{1,3}|[a-z]{4,10}|[A-Z]{4,10}|[A-Z][a-z]{3,9}", re.S)
+    secretos = sorted((s for s in informe.secretos if not comun.fullmatch(s)), key=len, reverse=True)
+    tapar = re.compile("|".join(map(re.escape, secretos)) or r"(?!)", re.I)  # los correos salen en minúsculas
 
     def limpio(texto):
         """Los nombres vienen del repo: sin secretos ni caracteres de control que alteren la terminal."""
-        for secreto in secretos:
-            texto = re.sub(re.escape(secreto), "[secreto]", texto, flags=re.I)  # los correos salen en minúsculas
-        return "".join(c if c.isprintable() else "?" for c in texto)
+        return "".join(c if c.isprintable() else "?" for c in tapar.sub("[secreto]", texto))
 
     pendientes = {i: h for i, h in informe.hallazgos.items() if not decidido(i, h, decisiones)}
     if informe.fallos:

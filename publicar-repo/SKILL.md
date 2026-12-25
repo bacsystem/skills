@@ -63,7 +63,7 @@ Si el repo **ya es público**, un secreto encontrado está comprometido aunque s
 - Con Ctrl-C o al cerrar la terminal, la copia temporal se borra. Con `kill -9` o si se apaga el equipo puede quedar en la carpeta temporal (`publicar-repo-*`), con los secretos en claro: bórrala.
 - No ve el historial de ediciones de issues y comentarios, que también es público, ni las imágenes pegadas en ellos.
 - No busca nombres de personas, teléfonos ni DNI por su cuenta: agrégalos a la lista de términos.
-- Un secreto sin forma reconocible (una contraseña corta en una frase) puede escaparse. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».
+- Un secreto sin forma reconocible (una contraseña corta en una frase, o una URL con comillas en el nombre de usuario) puede escaparse. Una `variable=clave@host` se muestra como un correo, porque tiene la misma forma. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».
 
 ## Errores comunes
 

@@ -223,12 +223,12 @@ def clave_en_url(c):
 
 
 def claves_que_parecen_variables(c):
-    for clave in ("%40Zk9qLm2", "$Zk9qLm2w", "{Zk9qLm2w", "$ABCdef9x"):
+    for clave in ("%40Zk9qLm2", "$Zk9qLm2w", "{Zk9qLm2w", "$ABCdef9x", "${CLAVE:-Zk9qLm2w}", "${CLAVE-Zk9qLm2w}", "{{Zk9-qLm2w}}", "{Zk9qLm2w}}", "$(Zk9qLm2w)"):
         c.commit({"a.yml": "db: postgres://app:%s@localhost/x\n" % clave})
         c.espera(1, "[secreto] clave-en-url", "a.yml (actual)")
         c.sin(clave)
     c.git("checkout", "-q", "--orphan", "nueva")
-    c.commit({"a.yml": "".join("db: postgres://app:%s@localhost/x\n" % v for v in ("${CLAVE}", "$CLAVE", "$(cat x)", "{{clave}}", "%s", "%(clave)s", "%CLAVE%", "password"))})
+    c.commit({"a.yml": "".join("db: postgres://app:%s@localhost/x\n" % v for v in ("${CLAVE}", "$CLAVE", "${app.clave}", "{clave}", "{{clave}}", "%s", "%(clave)s", "%CLAVE%", "password"))})
     c.git("branch", "-q", "-D", "main")
     c.espera(0)
 

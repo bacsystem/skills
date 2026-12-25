@@ -45,11 +45,12 @@ description = "Clave dentro de una URL de conexion"
 regex = '''[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"'<>]*:([^\s@/"'<>]{3,})@[\w.\[-]'''
 secretGroup = 1
 [[rules.allowlists]]
+# Solo referencias puras: ${CLAVE:-valor} lleva dentro una clave de verdad.
 # gitleaks une estas expresiones en una: un (?i) suelto alcanzaría a las siguientes.
 regexTarget = "secret"
 regexes = [
   '''^(?i:\*+|x+|\.+|pass|password|passwd|pwd|secret|clave|contrase.a|changeme|token)$''',
-  '''^(\$\{[^}]+\}|\$[A-Z_][A-Z0-9_]*|\$\([^)]+\)|\{+[^{}]+\}+|%[sdv]|%\([^)]+\)s|%[A-Z_]+%)$''',
+  '''^(\$\{[A-Za-z_][\w.]*\}|\$[A-Z_][A-Z0-9_]*|\{[A-Za-z_][\w.]*\}|\{\{[A-Za-z_][\w.]*\}\}|%[sdv]|%\(\w+\)s|%[A-Z_]+%)$''',
 ]
 """
 

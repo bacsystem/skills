@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests de publicar-repo/scripts/revisar.py. Sin red: repos temporales y un `gh` falso.
 
-Uso: python3 scripts/tests/test-publicar-repo.py [ruta de revisar.py]
+Uso: python3 scripts/tests/test-publicar-repo.py [ruta de revisar.py [caso...]]
 Necesita git y gitleaks de verdad. Los secretos se inventan al correr y los datos
 personales se arman por partes: escritos aquí serían un hallazgo en este mismo repo.
 """
@@ -12,10 +12,12 @@ import os
 import random
 import re
 import shutil
+import signal
 import string
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -32,7 +34,11 @@ import json, os, sys
 args = sys.argv[1:]
 if args[:2] == ["auth", "git-credential"]:
     sys.exit(0)
-ruta = "graphql" if args[1] == "graphql" else args[1].split("?")[0]
+ruta = args[1].split("?")[0]
+if ruta == "graphql" and "pullRequests" in " ".join(args):
+    ruta = "forzados"
+if ruta.endswith("/activity"):
+    ruta += "/" + args[1].split("activity_type=")[1].split("&")[0]
 r = json.load(open(os.environ["GH_DATOS"])).get(ruta)
 if r is None:
     sys.stderr.write("gh: Not Found (HTTP 404)\\n"); sys.exit(1)
@@ -102,7 +108,11 @@ class Caso:
 
     def sin(self, *textos):
         for t in textos:
-            assert t not in self.salida, "sobra %r en:\n%s" % (t, self.salida)
+            assert t.lower() not in self.salida.lower(), "sobra %r en:\n%s" % (t, self.salida)
+
+    def decidir(self, razon):
+        with open(str(self.decisiones), "a", encoding="utf-8") as f:
+            f.write("".join("%s %s\n" % (i, razon) for i in self.ids()))
 
     def github(self, **cambios):
         """Un repo de GitHub falso, limpio salvo lo que diga `cambios` (ruta con __ por /)."""
@@ -113,10 +123,11 @@ class Caso:
             base + "/actions/artifacts": {"total_count": 0, "artifacts": []},
             base + "/actions/runs": {"total_count": 0, "workflow_runs": []},
         }
-        for lista in ("issues", "issues/comments", "pulls/comments", "comments", "labels", "milestones", "releases"):
+        datos["forzados"] = {"data": {"repository": {"pullRequests": {"nodes": []}}}}
+        for lista in ("activity/force_push", "activity/branch_deletion", "issues", "issues/comments", "pulls/comments", "comments", "labels", "milestones", "releases"):
             datos["%s/%s" % (base, lista)] = []
         for ruta, valor in cambios.items():
-            clave = "graphql" if ruta == "graphql" else (base + "/" + ruta.replace("__", "/")).rstrip("/")
+            clave = ruta if ruta in ("graphql", "forzados") else (base + "/" + ruta.replace("__", "/")).rstrip("/")
             if clave == base:
                 datos[base].update(valor)
             else:
@@ -146,7 +157,7 @@ class Caso:
 
 
 def limpio(c):
-    c.commit({".env.example": "CLAVE=\n", "a.txt": "10.0.0 1.10.0.0.1 git@github.com:o/r.git /home/runner/x icon@2x.png 20123456789\n"})
+    c.commit({".env.example": "CLAVE=\n", "example.env": "CLAVE=\n", "a.txt": "10.0.0 1.10.0.0.1 git@github.com:o/r.git /home/runner/x icon@2x.png 20123456789\n"})
     c.espera(0, "2 commits")
 
 
@@ -212,14 +223,14 @@ def secreto_en_zip(c):
     with zipfile.ZipFile(b, "w") as z:
         z.writestr("conf.txt", "token = " + token())
     c.commit({"a.zip": b.getvalue()})
-    c.espera(1, "github-pat", "mirar a mano] 1 zip")
+    c.espera(1, "github-pat", "mirar a mano] a.zip", "a.zip (actual) (dentro: conf.txt)")
 
 
 def clave_en_url(c):
     clave = "Zk9" + "qLm2wX"
     c.commit({"a.yml": "db: postgres://app:%s@db.ventas-peru.pe/x\n" % clave, "b.yml": "db: postgres://app:${CLAVE}@localhost/x\n"})
     c.espera(1, "Bloquea (1)", "clave-en-url", "a.yml")
-    c.sin(clave, "[correo]", "b.yml")
+    c.sin(clave, "[correo", "b.yml")
 
 
 def claves_que_parecen_variables(c):
@@ -251,6 +262,120 @@ def decision_por_contenido(c):
     c.espera(1, "2 bloquean, 1 por decidir")
 
 
+def otras_codificaciones(c):
+    clave = "Zk9" + "qLm2wX"
+    for codigo in ("utf-16", "utf-16-le", "utf-16-be", "utf-32"):
+        c.commit({"a.txt": ("uno\ntoken = %s\npostgres://app:%s@db/x\n" % (token(), clave)).encode(codigo)})
+        c.espera(1, "github-pat", "clave-en-url", "a.txt (actual), línea 2", "a.txt (actual), línea 3")
+        c.sin(clave)
+        c.commit({"a.txt": ("-- MySQL dump\n%s Acmé\n" % CORREO).encode(codigo)})
+        c.espera(1, "volcado de base de datos", CORREO, "Acmé")
+        c.commit({"a.txt": "x"})
+        c.git("checkout", "-q", "--orphan", codigo)
+        c.commit({"a.txt": "x"})
+        c.git("branch", "-q", "-D", "main")
+        c.git("branch", "-q", "-m", "main")
+
+
+def latin1(c):
+    """Un solo byte suelto no puede estropear el resto del archivo, que es UTF-8."""
+    c.terminos.write_text("Peñarol\n", encoding="utf-8")
+    c.commit({"a.txt": "cliente Peñarol".encode("latin-1")})
+    c.espera(1, "término privado] Peñarol")
+    c.commit({"a.txt": "x", "b.txt": b"\xe9 " + "cliente Peñarol".encode()})
+    c.espera(1, "b.txt (actual)")
+
+
+def binario_no_es_texto(c):
+    for n, datos in enumerate((b"\0\1\2\3" * 50, b"\xff\xfe\0\xd8" * 50, bytes(range(256)))):
+        c.commit({"%d.dat" % n: datos})
+        c.espera(1, "mirar a mano] %d.dat" % n)
+
+
+def comienzos_que_gitleaks_salta(c):
+    for n, comienzo in enumerate(("{\\rtf1 ", "%!TEX root\n", "%!PS\n", "MZ\n", "BZh\n")):
+        c.commit({"%d.txt" % n: "%s token = %s\n" % (comienzo, token())})
+        c.espera(1, "Bloquea (%d)" % (n + 1), "%d.txt (actual), línea %d" % (n, 1 + comienzo.count("\n")))
+
+
+def archivo_largo(c):
+    """gitleaks lee por trozos: el secreto se tiene que ver caiga donde caiga."""
+    lugares = list(range(84900, 90100, 400)) + [99980, 124980, 125010, 174980, 249980]
+    c.commit({"%d.js" % n: "x" * n + ' "%s" ' % token() + "y" * 40000 for n in lugares})
+    c.espera(1, "Bloquea (%d)" % len(lugares))
+    t = "uno\n" * 60000 + "token = %s\n" % token() + "dos\n" * 9000
+    c.commit({"lineas.txt": t})
+    c.espera(1, "lineas.txt (actual), línea 60001")
+    # Un .svg solo se lee por los trozos propios: aquí cuentan su solape y su número de línea.
+    c.commit({"corte.svg": "x" * 89980 + ' "%s" ' % token() + "y" * 40000, "lineas.svg": t.replace("uno", "dos", 1)})
+    c.espera(1, "corte.svg (actual)", "lineas.svg (actual), línea 60001")
+
+
+def dos_en_una_linea(c):
+    c.commit({"a.json": '{"a":"%s","b":"%s"}' % (token(), token())})
+    c.espera(1, "Bloquea (2)")
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("uno.txt", token() + "\n")
+        z.writestr("dos.txt", token() + "\n")
+    c.commit({"a.json": "{}", "a.zip": b.getvalue()})
+    c.espera(1, "Bloquea (4)", "dentro: uno.txt", "dentro: dos.txt")
+
+
+def secreto_en_el_nombre(c):
+    t = token()
+    c.commit({"dir-%s/foto.png" % t: b"\0"})
+    c.espera(1, "github-pat", "nombres de archivos y carpetas", "dir-[secreto]/foto.png")
+    c.sin(t)
+
+
+def claves_con_forma_de_correo(c):
+    a, b = "Zk9" + "qLm", "wX2" + "pRt"
+    host = "db.ventas-peru.pe"
+    for texto in (
+        "postgres://app:%s/%s@%s/x" % (a, b, host), "postgres:\\/\\/app:%s\\/%s@%s" % (a, b, host),
+        "sqlplus usuario/%s@%s" % (b, host), "usuario:%s#%s@%s" % (a, b, host), "usuario:%s=%s@%s" % (a, b, host), "usuario/%s=%s@%s" % (a, b, host), "https://%s@%s/x" % (b, host),
+        "https://h.pe:443/%s@%s" % (b, host),
+    ):
+        c.commit({"a.txt": texto})
+        c.espera(1, "a.txt (actual)")
+        c.sin(a, b)
+
+
+def correos_pegados(c):
+    for n, forma in enumerate((
+        '{"url":"https://tienda.pe","email":"%s"}', "mailto:%s", "<%s>", "a;%s", "correo=%s", "x https://tienda.pe %s", "uno\n%s"
+    )):
+        correo = "ana%d@ventas-peru.pe" % n
+        c.commit({"%d.txt" % n: forma % correo})
+        c.espera(1, "[correo] " + correo)
+    c.commit({"z.txt": "https://tienda.pe?m=otra@ventas-peru.pe"})
+    c.espera(1, "correo o clave] …@ventas-peru.pe")
+
+
+def todos_los_lugares(c):
+    c.commit({"%d.txt" % n: "%s %d" % (CORREO, n) for n in range(5)})
+    c.espera(1, "y 2 más")
+    c.espera(1, "0.txt", "1.txt", "2.txt", "3.txt", "4.txt", args=("--local", str(c.repo), "--todo"))
+    c.sin(" más")
+
+
+def señales(c):
+    """Cerrar la terminal o parar el proceso no puede dejar la copia en disco."""
+    c.commit({"d/%d.txt" % n: str(n) for n in range(2000)})
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        p = subprocess.Popen(
+            [sys.executable, SCRIPT, "--local", str(c.repo), "--terminos", str(c.terminos), "--decisiones", str(c.decisiones)],
+            env=c.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        limite = time.time() + 30
+        while not list(c.tmp.glob("publicar-repo-*/piezas/5")) and p.poll() is None and time.time() < limite:
+            time.sleep(0.005)
+        assert p.poll() is None, "terminó antes de la señal"
+        p.send_signal(s)
+        assert p.wait() == 2, "exit %s con %s" % (p.returncode, s)
+        assert not list(c.tmp.glob("publicar-repo-*")), "quedó la copia con %s" % s
+
+
 def el_repo_no_puede_callar(c):
     t = token()
     c.commit({
@@ -271,7 +396,7 @@ def misma_fuga_un_hallazgo(c):
 
 
 def archivos_peligrosos(c):
-    nombres = [".env", ".env.production", "x/llave.pem", "id_rsa", "credentials-prod.json", "datos.sql.gz", "app.sqlite", "x.bak"]
+    nombres = [".env", ".env.production", "x/llave.pem", "id_rsa", "credentials-prod.json", "datos.sql.gz", "app.sqlite", "x.bak", "prod.env", "c/db.env", ".envrc"]
     c.commit({n: "nada" for n in nombres})
     c.commit({}, borrar=nombres)
     c.espera(1, "Bloquea (%d)" % len(nombres), *nombres)
@@ -317,11 +442,14 @@ def utf16(c):
 
 def binarios_y_opacos(c):
     c.commit({"foto.png": b"\x89PNG\0", "contrato.pdf": "%PDF-1.4 texto"})
-    c.espera(1, "1 png", "1 pdf")
-    c.decisiones.write_text("".join("%s visto\n" % i for i in c.ids()))
-    c.espera(0, "ya decididos: 2")
-    c.commit({"foto.png": b"\x89PNG\0otra"})
-    c.espera(1, "2 png" if "2 png" in c.salida else "1 png")
+    c.espera(1, "mirar a mano] foto.png", "mirar a mano] contrato.pdf")
+    for n in range(6):  # cada versión se decide aparte, también las que ya no son la actual
+        c.decidir("visto")
+        c.espera(0, "ya decididos: %d" % (n + 2))
+        c.commit({"foto.png": b"\x89PNG\0" + os.urandom(8)})
+        c.espera(1, "Lo decides tú (1)", "foto.png (actual)")
+    c.commit({"foto.png": b"\x89PNG\0" + os.urandom(8)})
+    c.espera(1, "Lo decides tú (2)", "foto.png (historial")
 
 
 def lfs_y_submodulo(c):
@@ -447,7 +575,7 @@ def github_debates(c):
 
 def github_logs(c):
     def corridas(*filas):
-        return {"total_count": len(filas), "workflow_runs": [dict(id=i, status=s, run_attempt=1) for i, s in filas]}
+        return {"total_count": len(filas), "workflow_runs": [dict(id=i, status=s, run_attempt=1, conclusion="success") for i, s in filas]}
     logs = c.zip(uno="clave %s\nip %s\n" % (token(), IP))
     c.github(actions__runs=corridas((1, "completed")), actions__runs__1__attempts__1__logs=logs)
     c.espera(1, "log de CI, corrida 1, intento 1, uno.txt", "1 logs de CI", args=("o/r",))
@@ -467,10 +595,86 @@ def github_logs(c):
 def github_reintentos(c):
     """El secreto del primer intento sigue público aunque el último esté limpio."""
     c.github(
-        actions__runs={"workflow_runs": [{"id": 1, "status": "completed", "run_attempt": 2}]},
+        actions__runs={"workflow_runs": [{"id": 1, "status": "completed", "run_attempt": 2, "conclusion": "success"}]},
         actions__runs__1__attempts__1__logs=c.zip(uno=token()), actions__runs__1__attempts__2__logs={"error": 410},
     )
     c.espera(1, "corrida 1, intento 1", args=("o/r",))
+    c.github(
+        actions__runs={"workflow_runs": [{"id": 1, "status": "completed", "run_attempt": 2, "conclusion": "success"}]},
+        actions__runs__1__attempts__1__logs={"error": 410}, actions__runs__1__attempts__2__logs=c.zip(uno=token()),
+    )
+    c.espera(1, "corrida 1, intento 2", args=("o/r",))
+
+
+def logs_con_nul(c):
+    c.github(
+        actions__runs={"workflow_runs": [{"id": 1, "status": "completed", "run_attempt": 1, "conclusion": "success"}]},
+        actions__runs__1__attempts__1__logs=c.zip(uno="\0\0 %s de Acmé\n" % CORREO),
+    )
+    c.espera(1, CORREO, "Acmé", args=("o/r",))
+
+
+def github_logs_que_no_existen(c):
+    def corrida(final, intentos=1):
+        return {"workflow_runs": [{"id": 1, "status": "completed", "run_attempt": intentos, "conclusion": final}]}
+    no_hay = {"error": 404}
+    for final in ("startup_failure", "action_required", "skipped"):
+        c.github(actions__runs=corrida(final), actions__runs__1__attempts__1__logs=no_hay)
+        c.espera(0, args=("o/r",))
+    c.github(actions__runs=corrida("success"), actions__runs__1__attempts__1__logs=no_hay)
+    c.espera(1, "logs de CI que GitHub no devuelve] corrida 1, intento 1", args=("o/r",))
+    c.github(  # el final es del último intento: del primero no se sabe
+        actions__runs=corrida("skipped", 2), actions__runs__1__attempts__1__logs=no_hay, actions__runs__1__attempts__2__logs=no_hay)
+    c.espera(1, "Lo decides tú (1)", "intento 1", args=("o/r",))
+
+
+def github_sin_issues(c):
+    c.commit({"conf.py": token()})
+    pr = [{"number": 5, "title": "", "body": "", "pull_request": {}}]
+    c.github(issues=pr, issues__comments={"error": 404}, issues__5__comments=[{"body": CORREO}], pulls__5__reviews=[])
+    c.espera(1, "github-pat", CORREO, args=("o/r",))
+    c.github(issues__comments={"error": 404}, pulls__comments={"error": 404})
+    c.espera(1, "github-pat", args=("o/r",))
+    c.github(issues=pr, pulls__5__reviews=[], pulls__comments={"error": 404})
+    c.espera(2, "pulls/comments", "github-pat", args=("o/r",))  # con PR, un 404 sí es un fallo
+
+
+def github_commits_sueltos(c):
+    """Lo que un push forzado o una rama borrada dejó sin ref se sigue viendo por su SHA."""
+    def forzados(*shas, total=None):
+        nodos = [{"beforeCommit": s and {"oid": s}} for s in shas]
+        eventos = {"filteredCount": total or len(nodos), "nodes": nodos}
+        return {"data": {"repository": {"pullRequests": {"nodes": [{"number": 5, "timelineItems": eventos}]}}}}
+    c.git("config", "uploadpack.allowAnySHA1InWant", "true")
+    c.git("switch", "-q", "-c", "x")
+    c.commit({"conf.py": token()})
+    sha = c.git("rev-parse", "HEAD").strip()
+    c.git("switch", "-q", "main")
+    c.git("branch", "-q", "-D", "x")
+    c.github()
+    c.espera(0, args=("o/r",))
+    evento = [{"before": sha}]
+    for cambios in ({"activity__force_push": evento}, {"activity__branch_deletion": evento}, {"forzados": forzados(sha, None)}):
+        c.github(**cambios)
+        c.espera(1, "conf.py (historial, commit %s)" % sha[:8], args=("o/r",))
+    ido = "12" * 20
+    c.github(activity__force_push=[{"before": ido}, {"before": sha}, {"before": "0" * 39 + "1"}, {"before": "0" * 40}])
+    c.espera(1, "conf.py (historial", args=("o/r",))  # uno que ya no existe no tapa al otro
+    c.github(activity__force_push=[{"before": ido}], **{"commits__" + ido: {}})
+    c.espera(2, "no se pudo traer el commit 12121212", args=("o/r",))
+    c.github(activity__force_push={"error": 403})
+    c.espera(2, "activity", args=("o/r",))
+    c.github(forzados=forzados(None, total=101))
+    c.espera(2, "más push forzados", args=("o/r",))
+
+
+def github_refs_de_reemplazo(c):
+    c.commit({"conf.py": token()})
+    malo = c.git("rev-parse", "HEAD:conf.py").strip()
+    c.commit({"conf.py": "limpio"})
+    c.git("replace", malo, c.git("rev-parse", "HEAD:conf.py").strip())
+    c.github()
+    c.espera(1, "conf.py (historial", args=("o/r",))
 
 
 def github_adjuntos(c):
@@ -550,6 +754,9 @@ CASOS = [f for n, f in list(globals().items()) if type(f) is type(probar) and f.
 if __name__ == "__main__":
     if not shutil.which("gitleaks"):
         sys.exit("FALLA: este test necesita gitleaks")
+    if len(sys.argv) > 2:
+        CASOS = [f for f in CASOS if f.__name__ in sys.argv[2:]]
+        assert len(CASOS) == len(sys.argv) - 2, "hay un caso que no existe"
     with ThreadPoolExecutor(min(8, os.cpu_count() or 2)) as hilos:
         fallas = [f for f in hilos.map(probar, CASOS) if f]
     for f in fallas:

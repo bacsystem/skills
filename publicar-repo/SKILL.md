@@ -7,7 +7,7 @@ description: Use before making a private repository public, or before creating a
 
 ## Resumen
 
-Al hacer público un repo se publica **todo**: cada commit de cada rama y de cada PR, los correos de los autores, las issues, los comentarios y los logs de CI. Un dato borrado en el último commit sigue ahí.
+Al hacer público un repo se publica **todo**: cada commit de cada rama y de cada PR (también los que un `push --force` o una rama borrada dejaron sueltos), los correos de los autores, las issues, los comentarios y los logs de CI. Un dato borrado en el último commit sigue ahí.
 
 `scripts/revisar.py` lo recorre y termina en **APTO** o **NO APTO**. Solo lee: esta skill no borra, no reescribe el historial y no cambia la visibilidad.
 
@@ -21,7 +21,7 @@ Al hacer público un repo se publica **todo**: cada commit de cada rama y de cad
    python3 <carpeta-de-este-skill>/scripts/revisar.py --local <carpeta>   # todavía no está en GitHub
    ```
    Con un repo que ya está en GitHub usa siempre la primera forma: la segunda no ve issues, PR ni logs.
-4. **Presenta el resultado**: primero lo que bloquea, luego lo que hay que decidir. Exit 0 es APTO, 1 es NO APTO y **2 es que algo no se pudo revisar**: arregla la causa y repite, nunca lo cuentes como limpio.
+4. **Presenta el resultado**: primero lo que bloquea, luego lo que hay que decidir. Con `--todo` salen todos los lugares de cada hallazgo, no solo tres. Exit 0 es APTO, 1 es NO APTO y **2 es que algo no se pudo revisar**: arregla la causa y repite, nunca lo cuentes como limpio.
 5. **Resuelve cada hallazgo** (abajo) y vuelve a correrla hasta que dé APTO.
 6. **La publicación la hace el usuario**, o tú solo si te lo pide después de ver el APTO. Si entra un commit, un comentario o una corrida de CI nueva, se revisa otra vez.
 
@@ -40,7 +40,8 @@ c6b7807e44 RUC público de SUNAT, sale como ejemplo
 9f0a11b2c3 falso positivo: clave de ejemplo de la documentación
 ```
 
-- La decisión sobre un archivo vale para ese contenido: si cambia, se vuelve a preguntar.
+- La decisión sobre un archivo vale para ese contenido: si cambia, se vuelve a preguntar, y cada versión del historial se decide aparte.
+- `correo o clave …@host`: tiene forma de correo, pero podría ser una clave (`usuario:clave@host`). El reporte la tapa; abre el lugar para saberlo, y si es una clave, trátala como un secreto.
 - Sin razón, no cuenta. Lo que bloquea solo se descarta con `falso positivo: <por qué>`, y antes hay que abrir el lugar y comprobarlo.
 - La decisión es del usuario. No escribas una línea que no haya aprobado, ni apruebes varias juntas porque «parecen iguales».
 - Al enseñar un secreto, di la regla y el lugar, nunca el valor.
@@ -50,14 +51,16 @@ c6b7807e44 RUC público de SUNAT, sale como ejemplo
 Borrarlo en un commit nuevo no sirve. Hay dos salidas, y las dos las decide el usuario:
 
 - **Repo nuevo con un solo commit** (recomendada): se publica una copia del estado actual ya limpio y el repo original sigue privado. No arrastra historial, PR, issues ni logs. Revisa la copia con `--local` antes de subirla.
-- **Reescribir el historial** (`git filter-repo`): conserva los commits, pero cambia todos los SHA y obliga a volver a clonar. Los commits de PR viejos siguen en GitHub (`refs/pull/*`) y solo el soporte de GitHub los quita.
+- **Reescribir el historial** (`git filter-repo`): conserva los commits, pero cambia todos los SHA y obliga a volver a clonar. Los commits viejos siguen en GitHub (`refs/pull/*` y los que el push forzado deja sueltos, que se abren por su SHA) y solo el soporte de GitHub los quita.
 
 Si el repo **ya es público**, un secreto encontrado está comprometido aunque se borre: rotarlo es lo primero.
 
 ## Límites
 
 - No lee imágenes, PDF ni documentos de Office: los lista para abrirlos a mano. `gitleaks` sí abre los `.zip` y similares.
-- `gitleaks` salta carpetas y archivos por su nombre; el script los lee también con un nombre neutro. Dentro de un `.zip` eso no se puede evitar.
+- `gitleaks` salta archivos por su nombre o por cómo empiezan, y no lee UTF-16; el script lo compensa, pero dentro de un `.zip` no puede.
+- En los logs de CI no busca IP ni hosts internos: los de las máquinas de GitHub lo llenarían de ruido. Secretos, correos, rutas personales, RUC y términos sí.
+- Si se corta con `kill -9` o se apaga el equipo, puede quedar la copia en la carpeta temporal (`publicar-repo-*`): bórrala.
 - No ve el historial de ediciones de issues y comentarios, que también es público, ni las imágenes pegadas en ellos.
 - No busca nombres de personas, teléfonos ni DNI por su cuenta: agrégalos a la lista de términos.
 - Un secreto sin forma reconocible (una contraseña corta en una frase) puede escaparse. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».

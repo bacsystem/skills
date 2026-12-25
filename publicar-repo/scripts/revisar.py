@@ -8,12 +8,14 @@ Opciones:
   --terminos ARCHIVO     términos privados, uno por línea (# comenta)
   --decisiones ARCHIVO   hallazgos ya decididos: «<ID> <razón>» por línea
   --max-corridas N       corridas de CI cuyos logs se leen (200)
+  --todo                 muestra todos los lugares de cada hallazgo, no solo tres
 
 Exit: 0 APTO · 1 NO APTO · 2 NO APTO porque algo no se pudo revisar.
 Nunca imprime el valor de un secreto: solo la regla y el lugar.
 Necesita git, gitleaks y, para GitHub, gh con sesión iniciada.
 """
 import argparse
+import codecs
 import hashlib
 import io
 import json
@@ -42,26 +44,28 @@ useDefault = true
 [[rules]]
 id = "clave-en-url"
 description = "Clave dentro de una URL de conexion"
-regex = '''[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"'<>]*:([^\s@/"'<>]{3,})@[\w.\[-]'''
+regex = '''[a-zA-Z][a-zA-Z0-9+.-]*:(?:\\?/){2}[^\s:/@"'<>]*:([^\s@"'<>]{3,})@[\w.\[-]'''
 secretGroup = 1
 [[rules.allowlists]]
 # Solo referencias puras: ${CLAVE:-valor} lleva dentro una clave de verdad.
 # gitleaks une estas expresiones en una: un (?i) suelto alcanzaría a las siguientes.
 regexTarget = "secret"
 regexes = [
+  # «https://host:8080/ruta@x»: es un puerto.
+  '''^\d{1,5}\\?/''',
   '''^(?i:\*+|x+|\.+|pass|password|passwd|pwd|secret|clave|contrase.a|changeme|token)$''',
   '''^(\$\{[A-Za-z_][\w.]*\}|\$[A-Z_][A-Z0-9_]*|\{[A-Za-z_][\w.]*\}|\{\{[A-Za-z_][\w.]*\}\}|%[sdv]|%\(\w+\)s|%[A-Z_]+%)$''',
 ]
 """
 
 ARCHIVOS_PELIGROSOS = re.compile(
-    r"""^(\.env(\..+)?|.*\.(pem|key|p12|pfx|jks|keystore|ppk|kdbx|ovpn|dump|bak|backup|sqlite3?|db|mdb|tfstate)
+    r"""^(\.env(\..+)?|.+\.env|\.envrc|.*\.(pem|key|p12|pfx|jks|keystore|ppk|kdbx|ovpn|dump|bak|backup|sqlite3?|db|mdb|tfstate)
     |.*\.sql\.(gz|zip|bz2|xz)|id_(rsa|dsa|ecdsa|ed25519)|.*credentials.*\.json|service[-_]?account.*\.json
     |\.pgpass|\.netrc|\.htpasswd|\.git-credentials|kubeconfig|settings\.local\.json|terraform\.tfstate.*)$""",
     re.I | re.X,
 )
-ARCHIVOS_DE_EJEMPLO = re.compile(r"^\.env\.(.+\.)?(example|sample|template|dist|ejemplo)$", re.I)
-VOLCADO = re.compile(rb"^-- (PostgreSQL database dump|MySQL dump|MariaDB dump)", re.M)
+ARCHIVOS_DE_EJEMPLO = re.compile(r"^(\.env\.(.+\.)?(example|sample|template|dist|ejemplo)|(.+\.)?(example|sample|template|ejemplo)\.env)$", re.I)
+VOLCADO = re.compile(r"^-- (PostgreSQL database dump|MySQL dump|MariaDB dump)", re.M)
 
 CORREO = re.compile(r"(?<![\w.+%-])[\w.+%-]+@(?:[\w-]+\.)+[A-Za-z]{2,}(?![\w-])")
 CORREO_NEUTRO = re.compile(
@@ -69,6 +73,8 @@ CORREO_NEUTRO = re.compile(
     r"|.*\.(test|invalid|example|localhost|png|jpe?g|svg|gif|webp|js|ts|css))$",
     re.I,
 )
+# Una clave de URL que ya cubre la regla clave-en-url: no se repite como correo.
+CLAVE_DE_URL = re.compile(r":(?:\\?/){2}[^\s:/@]*:(?!\d{1,5}\\?/)[^\s@]*\Z")
 RUTA_PERSONAL = re.compile(r"(?:/Users/|/home/|[A-Za-z]:\\{1,2}Users\\{1,2})([A-Za-z0-9][\w.-]*)")
 USUARIOS_NEUTROS = set(
     "user users usuario username runner runneradmin you tu name nombre me shared public default "
@@ -86,12 +92,18 @@ OPACOS = set(
 )
 
 
+VENTANA, SOLAPE = 90000, 5000  # gitleaks lee por trozos de 100 KB y pierde lo que cruza el corte
+
+codecs.register_error("cp1252", lambda e: (e.object[e.start : e.end].decode("cp1252", "replace"), e.end))
+
+
 class NoSePudo(Exception):
     """Algo no se pudo revisar: el resultado nunca puede ser APTO."""
 
 
 def correr(args, entrada=None, env=None):
     entorno = dict(os.environ, GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1", LC_ALL="C")
+    entorno["GIT_NO_REPLACE_OBJECTS"] = "1"  # refs/replace enseñaría otro contenido
     entorno.update(env or {})
     try:
         return subprocess.run(args, input=entrada, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=entorno)
@@ -120,12 +132,25 @@ def plano(texto):
     return "".join(c for c in unicodedata.normalize("NFD", texto) if not unicodedata.combining(c)).lower()
 
 
-def a_texto(datos):
-    if datos[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return datos.decode("utf-16", "replace")
-    if b"\0" in datos[:8192]:
-        return None
-    return datos.decode("utf-8", "replace")
+def a_texto(datos, tipo="archivo"):
+    """El texto, o None si es un binario. Un byte que no es UTF-8 se lee como Windows-1252."""
+    codigo = None
+    if datos[:4] in (b"\xff\xfe\0\0", b"\0\0\xfe\xff"):
+        codigo = "utf-32"
+    elif datos[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        codigo = "utf-16"
+    elif b"\0" in datos[:8192]:  # UTF-16 sin marca: los ceros caen todos en posición par o impar
+        pares, impares = datos[:8192:2].count(0), datos[1:8192:2].count(0)
+        codigo = "utf-16-le" if impares > pares else "utf-16-be"
+    if codigo:
+        texto = datos.decode(codigo, "replace")
+        muestra = texto[:4096]
+        if sum(c != "\ufffd" and (c.isprintable() or c in "\r\n\t\ufeff") for c in muestra) >= 0.9 * len(muestra):
+            return texto
+        if tipo == "archivo":
+            return None
+        datos = datos.replace(b"\0", b"")  # un log o un comentario siempre es texto
+    return datos.decode("utf-8", "cp1252")
 
 
 class Pieza:
@@ -141,6 +166,7 @@ class Pieza:
 class Informe:
     def __init__(self):
         self.hallazgos = {}
+        self.secretos = set()  # solo para taparlos si salen dentro de una ruta u otro dato
         self.fallos = []
         self.avisos = []
 
@@ -152,16 +178,26 @@ class Informe:
                 h["lugares"].append(lugar)
 
 
+def anotar_fallo(informe, accion):
+    """Lo que falla en una parte no impide revisar el resto, pero el resultado ya no puede ser APTO."""
+    try:
+        return accion()
+    except NoSePudo as e:
+        informe.fallos.append(str(e))
+
+
 # --- Lo que hay en git -------------------------------------------------------
+
+
+def git_con_gh(copia):
+    return ["git", "-C", copia, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
 
 
 def traer_git(tmp, origen, refspecs, credenciales):
     """Copia los refs a un repo temporal: el original no se toca."""
     copia = os.path.join(tmp, "copia.git")
     exigir(["git", "init", "-q", "--bare", "--template=", copia], "git init")
-    args = ["git", "-C", copia]
-    if credenciales:
-        args += ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
+    args = git_con_gh(copia) if credenciales else ["git", "-C", copia]
     exigir(args + ["fetch", "-q", "--no-tags", "--no-auto-gc", origen] + refspecs, "no se pudo traer el historial")
     if exigir(["git", "-C", copia, "rev-parse", "--is-shallow-repository"], "git").strip() != b"false":
         raise NoSePudo("el repo es un clon parcial (shallow): falta historial. Corre git fetch --unshallow")
@@ -233,6 +269,8 @@ def piezas_de_git(copia, actual, informe, prefijo=""):
             yield Pieza(["%s%s %s" % (prefijo, tipo, sha[:8])], [tipo + ".txt"], datos, tipo)
     refs = exigir(["git", "-C", copia, "for-each-ref", "--format=%(refname)"], "git for-each-ref")
     yield Pieza([prefijo + "nombres de ramas y tags"], ["refs.txt"], refs, "refs")
+    nombres = sorted({r for donde in rutas.values() for r in donde})
+    yield Pieza([prefijo + "nombres de archivos y carpetas"], ["rutas.txt"], "\n".join(nombres).encode("utf-8", "replace"), "rutas")
 
 
 # --- Lo que hay en GitHub fuera de git --------------------------------------
@@ -255,6 +293,53 @@ def gh_json(ruta, paginas=False):
     return filas
 
 
+CONSULTA_FORZADOS = """query($o:String!,$r:String!,$endCursor:String){repository(owner:$o,name:$r){
+pullRequests(first:50,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{number
+timelineItems(itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT],first:100){filteredCount
+nodes{... on HeadRefForcePushedEvent{beforeCommit{oid}}}}}}}}"""
+
+
+def gh_graphql(repo, consulta, que):
+    dueno, nombre = repo.split("/")
+    campos = ["-f", "query=" + consulta, "-f", "o=" + dueno, "-f", "r=" + nombre]
+    crudo = exigir(["gh", "api", "graphql", "--paginate", "--slurp"] + campos, "gh api graphql (%s)" % que)
+    return [pagina["data"]["repository"] for pagina in json.loads(crudo)]
+
+
+def commits_sueltos(repo):
+    """Commits que un push forzado o una rama borrada dejaron sin ref. Siguen siendo públicos por su SHA."""
+    sueltos = set()
+    for tipo in ("force_push", "branch_deletion"):
+        sueltos |= {a["before"] for a in gh_json("repos/%s/activity?activity_type=%s&per_page=100" % (repo, tipo), True)}
+    for pagina in gh_graphql(repo, CONSULTA_FORZADOS, "push forzados"):  # incluye los PR que vienen de un fork
+        for pr in pagina["pullRequests"]["nodes"]:
+            eventos = pr["timelineItems"]
+            if eventos["filteredCount"] > len(eventos["nodes"]):
+                raise NoSePudo("el PR #%d tiene más push forzados de los que se leyeron" % pr["number"])
+            sueltos |= {e["beforeCommit"]["oid"] for e in eventos["nodes"] if e["beforeCommit"]}
+    return sorted(s for s in sueltos if s.strip("0"))
+
+
+def traer_sueltos(copia, repo):
+    def traer(shas):
+        refs = ["%s:refs/revision/%s" % (s, s) for s in shas]
+        return correr(git_con_gh(copia) + ["fetch", "-q", "--no-tags", "--no-auto-gc", "https://github.com/%s.git" % repo] + refs)
+
+    pedidos = "".join(s + "\n" for s in commits_sueltos(repo)).encode()
+    hay = exigir(["git", "-C", copia, "cat-file", "--batch-check"], "git cat-file", pedidos).decode().splitlines()
+    faltan = [l.split()[0] for l in hay if l.endswith(" missing")]
+    for i in range(0, len(faltan), 100):
+        lote = faltan[i : i + 100]
+        if traer(lote).returncode == 0:
+            continue
+        for sha in lote:  # basta uno que ya no exista para que falle el lote entero
+            r = traer([sha])
+            if r.returncode != 0:
+                existe = correr(["gh", "api", "repos/%s/commits/%s" % (repo, sha)])
+                if existe.returncode == 0 or not re.search(rb"HTTP (404|422)", existe.stderr):
+                    raise NoSePudo("no se pudo traer el commit %s, que salió de una rama: %s" % (sha[:8], ultimo_error(r)))
+
+
 def texto_de(fila, *campos):
     return "\n".join(str(fila.get(c) or "") for c in campos).encode()
 
@@ -265,13 +350,8 @@ comments(first:50){totalCount nodes{body replies(first:50){totalCount nodes{body
 
 
 def piezas_de_debates(repo):
-    dueno, nombre = repo.split("/")
-    crudo = exigir(
-        ["gh", "api", "graphql", "--paginate", "--slurp", "-f", "query=" + CONSULTA_DEBATES, "-f", "o=" + dueno, "-f", "r=" + nombre],
-        "gh api graphql (discussions)",
-    )
-    for pagina in json.loads(crudo):
-        for d in pagina["data"]["repository"]["discussions"]["nodes"]:
+    for pagina in gh_graphql(repo, CONSULTA_DEBATES, "discussions"):
+        for d in pagina["discussions"]["nodes"]:
             textos, listas = [d["title"], d["body"]], [d["comments"]]
             listas += [c["replies"] for c in d["comments"]["nodes"]]
             for lista in listas:
@@ -281,43 +361,68 @@ def piezas_de_debates(repo):
             yield Pieza(["discussion #%d" % d["number"]], ["texto.txt"], "\n".join(textos).encode(), "github")
 
 
-def piezas_de_github(repo, meta, informe, max_corridas):
-    base = "repos/" + repo
+def pieza_de_github(lugar, datos):
+    return Pieza([lugar], ["texto.txt"], datos, "github")
 
-    def pieza(lugar, datos, tipo="github"):
-        return Pieza([lugar], ["texto.txt"], datos, tipo)
 
-    yield pieza("descripción del repo", texto_de(meta, "description", "homepage") + "\n".join(meta.get("topics") or []).encode())
-    issues = gh_json(base + "/issues?state=all&per_page=100", True)
+def piezas_de_issues(base):
+    issues = gh_json(base + "/issues?state=all&per_page=100", True)  # trae también los PR
     for i in issues:
-        yield pieza("%s #%d" % ("PR" if "pull_request" in i else "issue", i["number"]), texto_de(i, "title", "body"))
-    for ruta, nombre in (
-        ("/issues/comments", "comentario"),
-        ("/pulls/comments", "comentario de revisión"),
-        ("/comments", "comentario de commit"),
-    ):
-        for c in gh_json(base + ruta + "?per_page=100", True):
-            yield pieza("%s %s" % (nombre, c.get("html_url", "").split("/", 5)[-1]), texto_de(c, "body"))
-    for ruta, nombre in (("/labels", "etiqueta"), ("/milestones?state=all", "milestone")):
-        for e in gh_json(base + ruta, True):
-            yield pieza(nombre, texto_de(e, "name", "title", "description"))
+        yield pieza_de_github("%s #%d" % ("PR" if "pull_request" in i else "issue", i["number"]), texto_de(i, "title", "body"))
     prs = [i["number"] for i in issues if "pull_request" in i]
-    with ThreadPoolExecutor(8) as hilos:
-        for n, filas in zip(prs, hilos.map(lambda n: gh_json("%s/pulls/%d/reviews?per_page=100" % (base, n), True), prs)):
-            for r in filas:
-                yield pieza("revisión del PR #%d" % n, texto_de(r, "body"))
+
+    def de_cada_pr(ruta):
+        with ThreadPoolExecutor(8) as hilos:
+            return [f for filas in hilos.map(lambda n: gh_json(base + ruta % n + "?per_page=100", True), prs) for f in filas]
+
+    try:
+        comentarios = gh_json(base + "/issues/comments?per_page=100", True)
+    except NoSePudo as e:
+        if "HTTP 404" not in str(e):
+            raise
+        comentarios = de_cada_pr("/issues/%d/comments")  # con las issues desactivadas, la lista común no existe
+    try:
+        comentarios += gh_json(base + "/pulls/comments?per_page=100", True)
+    except NoSePudo as e:
+        if prs or "HTTP 404" not in str(e):  # sin PR, un 404 es que están desactivados
+            raise
+    for c in comentarios + de_cada_pr("/pulls/%d/reviews"):
+        yield pieza_de_github("comentario " + c.get("html_url", "").split("/", 5)[-1], texto_de(c, "body"))
+
+
+def piezas_de_textos(base, meta):
+    datos = texto_de(meta, "description", "homepage") + "\n".join(meta.get("topics") or []).encode()
+    yield pieza_de_github("descripción del repo", datos)
+    for c in gh_json(base + "/comments?per_page=100", True):
+        yield pieza_de_github("comentario " + c.get("html_url", "").split("/", 5)[-1], texto_de(c, "body"))
+    for ruta, nombre in (("/labels?per_page=100", "etiqueta"), ("/milestones?state=all&per_page=100", "milestone")):
+        for e in gh_json(base + ruta, True):
+            yield pieza_de_github(nombre, texto_de(e, "name", "title", "description"))
+
+
+def piezas_de_releases(base, informe):
     for r in gh_json(base + "/releases?per_page=100", True):
-        yield pieza("release " + r["tag_name"], texto_de(r, "name", "body"))
+        yield pieza_de_github("release " + r["tag_name"], texto_de(r, "name", "body"))
         for a in r.get("assets", []):
-            informe.agregar(DECIDE, "archivo adjunto a un release (no se leyó)", "%s: %s" % (r["tag_name"], a["name"]), [], "%s %s" % (a["id"], a["updated_at"]))
-    if meta.get("has_discussions"):
-        for p in piezas_de_debates(repo):
-            yield p
+            nombre = "%s: %s" % (r["tag_name"], a["name"])
+            informe.agregar(DECIDE, "archivo adjunto a un release (no se leyó)", nombre, [], "%s %s" % (a["id"], a["updated_at"]))
+
+
+def anotar_artefactos(base, informe):
     for a in gh_json(base + "/actions/artifacts?per_page=100", True):
         if not a.get("expired"):
             informe.agregar(DECIDE, "artefacto de CI (no se leyó)", a["name"], ["id %s" % a["id"]], str(a["id"]))
-    for p in piezas_de_logs(base, informe, max_corridas):
-        yield p
+
+
+def piezas_de_github(repo, meta, informe, max_corridas):
+    base = "repos/" + repo
+    partes = [piezas_de_textos(base, meta), piezas_de_issues(base), piezas_de_releases(base, informe)]
+    partes += [piezas_de_debates(repo)] if meta.get("has_discussions") else []
+    piezas = []
+    for parte in partes + [piezas_de_logs(base, informe, max_corridas)]:
+        anotar_fallo(informe, lambda: piezas.extend(parte))
+    anotar_fallo(informe, lambda: anotar_artefactos(base, informe))
+    return piezas
 
 
 def piezas_de_logs(base, informe, maximo):
@@ -331,6 +436,8 @@ def piezas_de_logs(base, informe, maximo):
 
     # Cada reintento de una corrida guarda sus propios logs, y todos se publican.
     intentos = [(c["id"], n) for c in corridas for n in range(1, c["run_attempt"] + 1)]
+    # Estas no llegaron a arrancar, así que nunca tuvieron logs.
+    sin_arrancar = {(c["id"], c["run_attempt"]) for c in corridas if c["conclusion"] in ("startup_failure", "action_required", "skipped")}
 
     def bajar(intento):
         corrida = "%d, intento %d" % intento
@@ -338,6 +445,8 @@ def piezas_de_logs(base, informe, maximo):
         if r.returncode != 0:
             if b"HTTP 410" in r.stderr:  # caducado: ya no existe
                 return []
+            if b"HTTP 404" in r.stderr:
+                return [] if intento in sin_arrancar else None
             return "logs de la corrida %s: %s" % (corrida, ultimo_error(r))
         try:
             with zipfile.ZipFile(io.BytesIO(r.stdout)) as z:
@@ -347,6 +456,9 @@ def piezas_de_logs(base, informe, maximo):
 
     with ThreadPoolExecutor(8) as hilos:
         for intento, archivos in zip(intentos, hilos.map(bajar, intentos)):
+            if archivos is None:
+                informe.agregar(DECIDE, "logs de CI que GitHub no devuelve", "corrida %d, intento %d" % intento, ["borrados, o todavía sin publicar"])
+                continue
             if isinstance(archivos, str):
                 informe.fallos.append(archivos)
                 continue
@@ -378,23 +490,35 @@ def revisar_secretos(tmp, piezas, informe):
     config, reporte = os.path.join(tmp, "gitleaks.toml"), os.path.join(tmp, "reporte.json")
     os.makedirs(vacia)
     Path(config).write_text(GITLEAKS_TOML, encoding="utf-8")
+    inicios = {}
     for n, p in enumerate(piezas):
-        # gitleaks salta por nombre (package-lock.json, *.svg, gitleaks.toml): se lee también con
-        # un nombre neutro. El original hace falta para sus reglas por nombre y para abrir los zip.
-        bases = {re.sub(r"[^\w.-]", "_", os.path.basename(r))[-100:] for r in p.nombres} | {"pieza.txt"}
-        carpeta = os.path.join(volcado, str(n))
-        os.makedirs(carpeta)
-        for base in bases:
-            Path(carpeta, base).write_bytes(p.datos)
+        # El original hace falta para las reglas por nombre y para abrir los zip.
+        originales, neutros = os.path.join(volcado, str(n), "o"), os.path.join(volcado, str(n), "t")
+        os.makedirs(originales)
+        os.makedirs(neutros)
+        for base in {re.sub(r"[^\w.-]", "_", os.path.basename(r))[-100:] for r in p.nombres}:
+            Path(originales, base).write_bytes(p.datos)
+        # gitleaks salta archivos por su nombre (package-lock.json, *.svg) y por sus primeros bytes
+        # (.rtf, .eps), y no entiende UTF-16. Se lee también como UTF-8, con otro nombre, una línea
+        # en blanco delante y en trozos que se solapan.
+        texto = a_texto(p.datos, p.tipo)
+        datos = p.datos if texto is None else texto.encode("utf-8", "replace")
+        linea = 1
+        for i in range(0, max(1, len(datos) - SOLAPE), VENTANA - SOLAPE):
+            Path(neutros, "%d.txt" % i).write_bytes(b"\n" + datos[i : i + VENTANA])
+            inicios[n, i] = linea
+            linea += datos.count(b"\n", i, i + VENTANA - SOLAPE)
     # Un secreto inventado: si gitleaks no lo ve, no está revisando nada.
     cebo = "gh" + "p_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
     os.makedirs(os.path.join(volcado, "cebo"))
     Path(volcado, "cebo", "cebo.txt").write_text("token = %s\n" % cebo)
 
+    # Sin --redact: el valor hace falta para distinguir dos secretos de una misma línea. Solo va al
+    # reporte, que se borra con la copia; la salida de gitleaks no se muestra nunca.
     # Ni la configuración ni las excepciones del repo revisado cuentan: podrían callar una fuga.
     r = correr(
         ["gitleaks", "dir", volcado, "--config", config, "--ignore-gitleaks-allow", "--gitleaks-ignore-path", vacia]
-        + ["--redact", "--no-banner", "--no-color", "--log-level", "error", "--max-archive-depth", "3"]
+        + ["--no-banner", "--no-color", "--log-level", "error", "--max-archive-depth", "3"]
         + ["--exit-code", str(SALIDA_FUGAS), "--report-format", "json", "--report-path", reporte]
     )
     if r.returncode != SALIDA_FUGAS:
@@ -409,12 +533,16 @@ def revisar_secretos(tmp, piezas, informe):
         if partes[0] == "cebo":
             visto = True
             continue
-        p = piezas[int(partes[0])]
-        # Misma línea en varias versiones del archivo = un solo hallazgo. El hash no deja ver el valor.
-        lineas = p.datos.split(b"\n")[f["StartLine"] - 1 : f["EndLine"]]
-        clave = hashlib.sha256(b"\n".join(lineas).strip() or p.datos).hexdigest()
-        lugares = ["%s, línea %d" % (l, f["StartLine"]) for l in p.lugares]
-        informe.agregar(BLOQUEA, "secreto", f["RuleID"], lugares, f["RuleID"] + clave)
+        n, linea = int(partes[0]), f["StartLine"]
+        dentro = ""
+        if partes[1] == "t":
+            linea += inicios[n, int(partes[2][:-4])] - 2
+        elif "!" in f["File"]:
+            dentro = " (dentro: %s)" % f["File"].split("!", 1)[1]
+        lugares = ["%s%s, línea %d" % (l, dentro, linea) for l in piezas[n].lugares]
+        # El mismo secreto en varias versiones del archivo = un solo hallazgo.
+        informe.agregar(BLOQUEA, "secreto", f["RuleID"], lugares, "\0".join((f["RuleID"], f["Match"], f["Secret"])))
+        informe.secretos.add(f["Secret"])
     if not visto:
         raise NoSePudo("gitleaks no detectó el secreto de prueba: no está revisando")
 
@@ -425,24 +553,31 @@ def ruc_valido(n):
 
 
 def privados_en(texto, tipo):
-    """(clase, valor) de cada dato personal o interno del texto."""
+    """(clase, valor que se muestra, valor que lo identifica) de cada dato personal o interno."""
     for m in CORREO.finditer(texto):
-        # «usuario:clave@host» de una URL no es un correo, y mostrarlo enseñaría la clave.
-        inicio = texto.rfind("\n", 0, m.start()) + 1
-        if not CORREO_NEUTRO.match(m.group()) and not re.search(r"://[^\s/]*$", texto[inicio : m.start()]):
-            yield "correo", m.group().lower()
+        if CORREO_NEUTRO.match(m.group()):
+            continue
+        # Lo que va pegado delante, sin pasar de un espacio o una comilla.
+        antes = re.search(r"[^\s\"'<>`]*\Z", texto[max(0, m.start() - 300) : m.start()]).group()
+        if CLAVE_DE_URL.search(antes):
+            continue
+        if re.search(r"[:/\\]|[^,;=(\[{|&*]\Z", antes) and not antes.lower().endswith("mailto:"):
+            # «usuario:clave@host» también tiene forma de correo: se avisa sin enseñarlo.
+            yield "correo o clave", "…@" + m.group().rpartition("@")[2].lower(), m.group()
+        else:
+            yield "correo", m.group().lower(), m.group().lower()
     for m in RUTA_PERSONAL.finditer(texto):
         if m.group(1).lower().rstrip(".") not in USUARIOS_NEUTROS:
-            yield "ruta personal", m.group().rstrip(".")
+            yield "ruta personal", m.group().rstrip("."), m.group().rstrip(".")
     for m in RUC.finditer(texto):
         if ruc_valido(m.group()):
-            yield "RUC", m.group()
+            yield "RUC", m.group(), m.group()
     if tipo != "log":  # los logs están llenos de IP y hosts de la máquina de GitHub
         for m in IP_PRIVADA.finditer(texto):
             if all(int(o) < 256 for o in m.group().split(".")):
-                yield "IP interna", m.group()
+                yield "IP interna", m.group(), m.group()
         for m in HOST_INTERNO.finditer(texto):
-            yield "host interno", m.group().lower()
+            yield "host interno", m.group().lower(), m.group().lower()
 
 
 def patron_de_terminos(terminos):
@@ -452,9 +587,10 @@ def patron_de_terminos(terminos):
 
 def revisar_archivos_y_privados(piezas, terminos, informe):
     patrones = patron_de_terminos(terminos)
-    opacos = {}
     for p in piezas:
-        texto = a_texto(p.datos)
+        if p.tipo == "rutas":  # ya se miran con cada archivo
+            continue
+        texto = a_texto(p.datos, p.tipo)
         if p.tipo == "archivo":
             # Una decisión vale para esta versión: si el contenido cambia, se vuelve a decidir.
             version = hashlib.sha256(p.datos).hexdigest()
@@ -462,24 +598,20 @@ def revisar_archivos_y_privados(piezas, terminos, informe):
                 base = os.path.basename(ruta)
                 if ARCHIVOS_PELIGROSOS.match(base) and not ARCHIVOS_DE_EJEMPLO.match(base):
                     informe.agregar(BLOQUEA, "archivo que no debe publicarse", ruta, [lugar], ruta + version)
-                if texto is None or base.rpartition(".")[2].lower() in OPACOS:
-                    opacos.setdefault(base.rpartition(".")[2].lower() if "." in base else "sin extensión", {})[ruta] = p.datos
-            if VOLCADO.search(p.datos[:4096]):
+                elif texto is None or base.rpartition(".")[2].lower() in OPACOS:
+                    informe.agregar(DECIDE, "archivo que hay que mirar a mano", ruta, [lugar], version)
+            if VOLCADO.search((texto or "")[:4096]):
                 informe.agregar(BLOQUEA, "volcado de base de datos", p.nombres[0], p.lugares, version)
             if p.datos.startswith(b"version https://git-lfs.github.com/spec/"):
                 informe.agregar(DECIDE, "archivo en Git LFS (no se leyó)", p.nombres[0], p.lugares, version)
         nombres = "\n".join(p.nombres) if p.tipo == "archivo" else ""
         todo = nombres + "\n" + (texto or "")
-        for clase, valor in privados_en(todo, p.tipo):
-            informe.agregar(DECIDE, clase, valor, p.lugares)
+        for clase, valor, clave in privados_en(todo, p.tipo):
+            informe.agregar(DECIDE, clase, valor, p.lugares, clave)
         llano = plano(todo)
         for termino, patron in patrones:
             if patron.search(llano):
                 informe.agregar(DECIDE, "término privado", termino, p.lugares, plano(termino))
-    for ext, archivos in opacos.items():
-        # El ID depende del contenido: un archivo nuevo o cambiado se vuelve a decidir.
-        clave = ext + "".join(sorted(hashlib.sha256(d).hexdigest() for d in archivos.values()))
-        informe.agregar(DECIDE, "archivos que hay que mirar a mano", "%d %s" % (len(archivos), ext), sorted(archivos), clave)
 
 
 # --- Decisiones y salida ------------------------------------------------------
@@ -516,12 +648,15 @@ def decidido(ident, h, decisiones):
     return bool(razon)
 
 
-def limpio(texto):
-    """Los nombres vienen del repo: sin caracteres de control que alteren la terminal."""
-    return "".join(c if c.isprintable() else "?" for c in texto)
+def imprimir(informe, decisiones, ruta_decisiones, alcance, todo):
+    secretos = sorted((s for s in informe.secretos if len(s) > 3), key=len, reverse=True)
 
+    def limpio(texto):
+        """Los nombres vienen del repo: sin secretos ni caracteres de control que alteren la terminal."""
+        for secreto in secretos:
+            texto = re.sub(re.escape(secreto), "[secreto]", texto, flags=re.I)  # los correos salen en minúsculas
+        return "".join(c if c.isprintable() else "?" for c in texto)
 
-def imprimir(informe, decisiones, ruta_decisiones, alcance):
     pendientes = {i: h for i, h in informe.hallazgos.items() if not decidido(i, h, decisiones)}
     if informe.fallos:
         print("## No se pudo revisar")
@@ -535,8 +670,9 @@ def imprimir(informe, decisiones, ruta_decisiones, alcance):
         print("## %s (%d)" % (titulo, len(grupo)))
         for clase, valor, ident in grupo:
             lugares = sorted(pendientes[ident]["lugares"], key=lambda l: "(actual)" not in l)
-            resto = " y %d más" % (len(lugares) - 3) if len(lugares) > 3 else ""
-            donde = " — " + "; ".join(lugares[:3]) + resto if lugares else ""
+            tope = len(lugares) if todo else 3
+            resto = " y %d más" % (len(lugares) - tope) if len(lugares) > tope else ""
+            donde = " — " + "; ".join(lugares[:tope]) + resto if lugares else ""
             print(limpio("- %s [%s] %s%s" % (ident, clase, valor, donde)))
         print()
     if informe.avisos:
@@ -579,16 +715,17 @@ def revisar(args, tmp, informe):
         meta = gh_json("repos/" + args.repo)
         copia = traer_git(tmp, "https://github.com/%s.git" % args.repo, ["+refs/*:refs/*"], True)
         actual = "refs/heads/" + meta["default_branch"]
+        anotar_fallo(informe, lambda: traer_sueltos(copia, args.repo))
     piezas += piezas_de_git(copia, actual, informe)
     commits = sum(p.tipo == "commit" for p in piezas)
     alcance = "%d commits y %d versiones de archivos" % (commits, sum(p.tipo == "archivo" for p in piezas))
     if not args.local:
-        de_github = list(piezas_de_github(args.repo, meta, informe, args.max_corridas))
+        de_github = piezas_de_github(args.repo, meta, informe, args.max_corridas)
         logs = sum(p.tipo == "log" for p in de_github)
         alcance += ", %d textos de GitHub y %d logs de CI" % (len(de_github) - logs, logs)
         piezas += de_github
         if meta.get("has_wiki"):
-            piezas += piezas_de_wiki(tmp, args.repo, informe)
+            piezas += anotar_fallo(informe, lambda: piezas_de_wiki(tmp, args.repo, informe)) or []
         avisos_de_github(args.repo, meta, informe)
     revisar_archivos_y_privados(piezas, leer_o_anotar(ruta_terminos, informe), informe)
     revisar_secretos(tmp, piezas, informe)
@@ -626,6 +763,7 @@ def main():
     ap.add_argument("--terminos", metavar="ARCHIVO")
     ap.add_argument("--decisiones", metavar="ARCHIVO")
     ap.add_argument("--max-corridas", type=int, default=200, metavar="N")
+    ap.add_argument("--todo", action="store_true", help="muestra todos los lugares de cada hallazgo")
     args = ap.parse_args()
     if bool(args.repo) == bool(args.local):
         ap.error("indica owner/repo o --local <carpeta>, uno de los dos")
@@ -637,7 +775,9 @@ def main():
         nombre = args.repo.replace("/", "--") if args.repo else os.path.basename(os.path.realpath(args.local))
         args.decisiones = str(CONFIG / (nombre + ".decisiones"))
 
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))  # para que el finally borre la copia
+    for nombre in ("SIGTERM", "SIGHUP"):  # para que el finally borre la copia, también al cerrar la terminal
+        if hasattr(signal, nombre):
+            signal.signal(getattr(signal, nombre), lambda *_: sys.exit(2))
     informe, alcance, decisiones = Informe(), "nada completo", {}
     tmp = tempfile.mkdtemp(prefix="publicar-repo-")
     try:
@@ -650,7 +790,7 @@ def main():
         informe.fallos.append(str(e))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    return imprimir(informe, decisiones, args.decisiones, alcance)
+    return imprimir(informe, decisiones, args.decisiones, alcance, args.todo)
 
 
 if __name__ == "__main__":

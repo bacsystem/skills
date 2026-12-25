@@ -51,11 +51,13 @@ secretGroup = 1
 # gitleaks une estas expresiones en una: un (?i) suelto alcanzaría a las siguientes.
 regexTarget = "secret"
 regexes = [
-  # «https://host:8080/ruta@x»: es un puerto.
-  '''^\d{1,5}\\?/''',
   '''^(?i:\*+|x+|\.+|pass|password|passwd|pwd|secret|clave|contrase.a|changeme|token)$''',
   '''^(\$\{[A-Za-z_][\w.]*\}|\$[A-Z_][A-Z0-9_]*|\{[A-Za-z_][\w.]*\}|\{\{[A-Za-z_][\w.]*\}\}|%[sdv]|%\(\w+\)s|%[A-Z_]+%)$''',
 ]
+[[rules.allowlists]]
+# «https://host.pe:8080/ruta@x» es un puerto. Con otro esquema sería una clave que empieza por números.
+regexTarget = "match"
+regexes = ['''^https?:(?:\\?/){2}(?:localhost|[\w-]+(?:\.[\w-]+)+):\d{1,5}\\?/''']
 """
 
 ARCHIVOS_PELIGROSOS = re.compile(
@@ -92,6 +94,7 @@ OPACOS = set(
 )
 
 
+CONTROL = re.compile(rb"[\x01-\x08\x0b\x0e-\x1a\x1c-\x1f]")
 VENTANA, SOLAPE = 90000, 5000  # gitleaks lee por trozos de 100 KB y pierde lo que cruza el corte
 
 codecs.register_error("cp1252", lambda e: (e.object[e.start : e.end].decode("cp1252", "replace"), e.end))
@@ -139,9 +142,16 @@ def a_texto(datos, tipo="archivo"):
         codigo = "utf-32"
     elif datos[:2] in (b"\xff\xfe", b"\xfe\xff"):
         codigo = "utf-16"
-    elif b"\0" in datos[:8192]:  # UTF-16 sin marca: los ceros caen todos en posición par o impar
-        pares, impares = datos[:8192:2].count(0), datos[1:8192:2].count(0)
-        codigo = "utf-16-le" if impares > pares else "utf-16-be"
+    elif b"\0" in datos[:8192]:
+        # UTF-16 sin marca: casi todos los ceros caen en posición par, o casi todos en impar.
+        mitad = len(datos[:8192]) / 2
+        pares, impares = datos[:8192:2].count(0) / mitad, datos[1:8192:2].count(0) / mitad
+        if min(pares, impares) < 0.05 and max(pares, impares) > 0.4:
+            codigo = "utf-16-le" if impares > pares else "utf-16-be"
+        elif tipo != "archivo" or (pares + impares < 0.2 and not CONTROL.search(datos[:8192])):  # texto con ceros sueltos
+            datos = datos.replace(b"\0", b"")
+        else:
+            return None
     if codigo:
         texto = datos.decode(codigo, "replace")
         muestra = texto[:4096]
@@ -508,6 +518,9 @@ def revisar_secretos(tmp, piezas, informe):
             Path(neutros, "%d.txt" % i).write_bytes(b"\n" + datos[i : i + VENTANA])
             inicios[n, i] = linea
             linea += datos.count(b"\n", i, i + VENTANA - SOLAPE)
+        if datos != p.datos:  # por si la codificación no era la que parecía
+            Path(neutros, "crudo.txt").write_bytes(b"\n" + p.datos)
+            inicios[n, "crudo"] = 1
     # Un secreto inventado: si gitleaks no lo ve, no está revisando nada.
     cebo = "gh" + "p_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
     os.makedirs(os.path.join(volcado, "cebo"))
@@ -536,7 +549,8 @@ def revisar_secretos(tmp, piezas, informe):
         n, linea = int(partes[0]), f["StartLine"]
         dentro = ""
         if partes[1] == "t":
-            linea += inicios[n, int(partes[2][:-4])] - 2
+            trozo = partes[2][:-4]
+            linea += inicios[n, trozo if trozo == "crudo" else int(trozo)] - 2
         elif "!" in f["File"]:
             dentro = " (dentro: %s)" % f["File"].split("!", 1)[1]
         lugares = ["%s%s, línea %d" % (l, dentro, linea) for l in piezas[n].lugares]

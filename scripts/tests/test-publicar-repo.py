@@ -286,6 +286,34 @@ def latin1(c):
     c.espera(1, "b.txt (actual)")
 
 
+def un_cero_suelto(c):
+    """Un byte nulo no convierte un CSV en UTF-16 ni en binario."""
+    for n, resto in enumerate(("", "x", ",dato" * 3000)):
+        for base in ("a%d.csv", "a%d/package-lock.json"):
+            nombre = base % n
+            c.commit({nombre: ("id,\0nota\n%s\ntoken = %s%s\n" % (CORREO, token(), resto and " " + resto)).encode()})
+            c.espera(1, "Bloquea (1)", nombre + " (actual), línea 3", CORREO)
+            c.sin("mirar a mano")
+            c.git("rm", "-q", nombre)
+            c.git("commit", "-q", "--amend", "--allow-empty", "-m", "x")
+
+
+def marca_falsa(c):
+    c.commit({"package-lock.json": b"\xff\xfe\ntoken = " + token().encode() + b"\n"})
+    c.espera(1, "package-lock.json (actual), línea 2")
+
+
+def clave_que_empieza_por_numeros(c):
+    clave = "123/" + "Zk9" + "qLm2wX"
+    for n, url in enumerate(("postgres://app:%s@localhost/x", "postgres://app:%s@10.0.0.5/x", "https://app:%s@localhost/x", "postgres://db.pe:%s@h/x")):
+        c.commit({"%d.txt" % n: url % clave})
+        c.espera(1, "Bloquea (%d)" % (n + 1), "%d.txt (actual)" % n)
+        c.sin(clave[4:])
+    c.commit({"p.txt": "https://h.pe:8080/npm/paquete@latest http://localhost:3000/@x/y@1"})
+    c.espera(1, "Bloquea (4)")
+    c.sin("p.txt")
+
+
 def binario_no_es_texto(c):
     for n, datos in enumerate((b"\0\1\2\3" * 50, b"\xff\xfe\0\xd8" * 50, bytes(range(256)))):
         c.commit({"%d.dat" % n: datos})
@@ -612,6 +640,8 @@ def logs_con_nul(c):
         actions__runs__1__attempts__1__logs=c.zip(uno="\0\0 %s de Acmé\n" % CORREO),
     )
     c.espera(1, CORREO, "Acmé", args=("o/r",))
+    c.zip(uno=b"\xff\xfe" + b"\0\xd8" * 3000 + b" " + CORREO.encode())  # parece UTF-16 y no lo es
+    c.espera(1, CORREO, args=("o/r",))
 
 
 def github_logs_que_no_existen(c):

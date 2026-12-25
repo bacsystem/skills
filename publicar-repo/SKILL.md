@@ -14,7 +14,7 @@ Al hacer público un repo se publica **todo**: cada commit de cada rama y de cad
 ## Flujo
 
 1. **Requisitos.** `git`, `gitleaks` y, para un repo de GitHub, `gh` con sesión iniciada. Si falta uno, dilo y propón instalarlo (`brew install gitleaks`); no lo sustituyas por una búsqueda a mano.
-2. **Lista de términos privados.** `~/.config/publicar-repo/terminos.txt`: un cliente, proyecto o nombre de persona por línea. Vive fuera del repo, porque dentro sería la fuga. Si no existe, pide los términos al usuario y créala; no los inventes ni sigas sin ella. No copies la lista a un issue, un PR ni un commit.
+2. **Lista de términos privados.** `~/.config/publicar-repo/terminos.txt`: un cliente, proyecto o nombre de persona por línea. «Banco Norte» encuentra también `banco-norte`, `BANCO_NORTE` y `BancoNorte`; una abreviatura o un nombre sin espacios («banconorte») va en su propia línea. Vive fuera del repo, porque dentro sería la fuga. Si no existe, pide los términos al usuario y créala; no los inventes ni sigas sin ella. No copies la lista a un issue, un PR ni un commit.
 3. **Corre la revisión.**
    ```bash
    python3 <carpeta-de-este-skill>/scripts/revisar.py <owner/repo>        # lo que está en GitHub
@@ -41,7 +41,7 @@ c6b7807e44 RUC público de SUNAT, sale como ejemplo
 ```
 
 - La decisión sobre un archivo vale para ese contenido: si cambia, se vuelve a preguntar, y cada versión del historial se decide aparte.
-- `correo o clave …@host` y `posible clave en una URL`: podrían ser una clave (`usuario:clave@host`). El reporte la tapa y da la línea y la columna; abre el lugar para saberlo, y si es una clave, trátala como un secreto.
+- `correo o clave …@host` (o `…@…`, si hay más de una arroba) y `posible clave en una URL`: podrían ser una clave (`usuario:clave@host`). El reporte la tapa y da la línea y la columna; abre el lugar para saberlo, y si es una clave, trátala como un secreto.
 - Sin razón, no cuenta. Lo que bloquea solo se descarta con `falso positivo: <por qué>`, y antes hay que abrir el lugar y comprobarlo.
 - La decisión es del usuario. No escribas una línea que no haya aprobado, ni apruebes varias juntas porque «parecen iguales».
 - Al enseñar un secreto, di la regla y el lugar, nunca el valor.
@@ -59,11 +59,12 @@ Si el repo **ya es público**, un secreto encontrado está comprometido aunque s
 
 - No lee imágenes, PDF ni documentos de Office: los lista para abrirlos a mano. `gitleaks` sí abre los `.zip` y similares.
 - `gitleaks` salta archivos por su nombre o por cómo empiezan, y no lee UTF-16; el script lo compensa, pero dentro de un `.zip` no puede.
+- Lee los datos con escapes (`\u00e9`, `%40`, `&eacute;`…), pero no un nombre o un correo cifrado o en base64.
 - En los logs de CI no busca IP ni hosts internos: los de las máquinas de GitHub lo llenarían de ruido. Secretos, correos, rutas personales, RUC y términos sí.
 - Con Ctrl-C o al cerrar la terminal, la copia temporal se borra. Con `kill -9` o si se apaga el equipo puede quedar en la carpeta temporal (`publicar-repo-*`), con los secretos en claro: bórrala.
 - No ve el historial de ediciones de issues y comentarios, que también es público, ni las imágenes pegadas en ellos.
 - No busca nombres de personas, teléfonos ni DNI por su cuenta: agrégalos a la lista de términos.
-- Un secreto sin forma reconocible (una contraseña corta en una frase, o una URL con comillas en el nombre de usuario) puede escaparse. Una `variable=clave@host` se muestra como un correo, porque tiene la misma forma. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».
+- Un secreto sin forma reconocible (una contraseña corta en una frase) puede escaparse. `gitleaks` descarta por su cuenta lo que empieza por «true» o contiene «false»; las claves dentro de una URL se buscan aparte y no les afecta. Una `variable=clave@host` se muestra como un correo, porque tiene la misma forma. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».
 
 ## Errores comunes
 

@@ -18,6 +18,7 @@ import argparse
 import bisect
 import codecs
 import hashlib
+import html
 import io
 import json
 import os
@@ -38,7 +39,9 @@ BLOQUEA, DECIDE = "BLOQUEA", "DECIDE"
 CONFIG = Path.home() / ".config" / "publicar-repo"
 SALIDA_FUGAS = 10  # gitleaks usa 1 tanto para «hay fugas» como para «fallé»
 
-# Reglas de serie de gitleaks más una que no trae: la clave dentro de una URL.
+# Reglas de serie de gitleaks más una que no trae: la clave dentro de una URL. Aquí solo sirve para lo
+# que gitleaks abre o descodifica (zip, base64); en el texto la busca claves_de_url, porque gitleaks
+# descarta por su cuenta lo que empieza por «true» o contiene «false».
 GITLEAKS_TOML = r"""
 [extend]
 useDefault = true
@@ -55,10 +58,6 @@ regexes = [
   '''^(?i:\*+|x+|\.+|pass|password|passwd|pwd|secret|clave|contrase.a|changeme|token)$''',
   '''^(\$\{[A-Za-z_][\w.]*\}|\$[A-Z_][A-Z0-9_]*|\{[A-Za-z_][\w.]*\}|\{\{[A-Za-z_][\w.]*\}\}|%[sdv]|%\(\w+\)s|%[A-Z_]+%)$''',
 ]
-[[rules.allowlists]]
-# «https://host.pe:8080/ruta@x» es un puerto. Con otro esquema sería una clave que empieza por números.
-regexTarget = "match"
-regexes = ['''^https?:(?:\\?/){2}(?:localhost|[\w-]+(?:\.[\w-]+)+|\$\w+|\$\{\w+\}):(?:\d{1,5}|\$?\{[\w.]+\}|\$\w+|%[sd])\\?/[^\s:,;@]*@[\w.\[-]$''']
 """
 
 ARCHIVOS_PELIGROSOS = re.compile(
@@ -70,20 +69,23 @@ ARCHIVOS_PELIGROSOS = re.compile(
 ARCHIVOS_DE_EJEMPLO = re.compile(r"^(\.env\.(.+\.)?(example|sample|template|dist|ejemplo)|(.+\.)?(example|sample|template|ejemplo)\.env)$", re.I)
 VOLCADO = re.compile(r"^-- (PostgreSQL database dump|MySQL dump|MariaDB dump)", re.M)
 
-CORREO = re.compile(r"(?<![\w.+%-])[\w.+%-]+@(?:[\w-]+\.)+[A-Za-z]{2,}(?![\w-])")
+CORREO = re.compile(r"(?<![\w.+%-])[\w.+%-]+@(?:[\w-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9])")
 CORREO_NEUTRO = re.compile(
     r"^(.*no-?reply.*@.*|git@.*|.*@(.*\.)?(example\.(com|org|net)|users\.noreply\.github\.com)"
     r"|.*\.(test|invalid|example|localhost|png|jpe?g|svg|gif|webp|js|ts|css))$",
     re.I,
 )
-# Una clave con comillas, «<» o «>». Puede ser el final de un JSON compacto, así que no bloquea: se decide.
-POSIBLE_CLAVE = re.compile(
-    r"""([A-Za-z][\w+.-]{0,30}:(?:\\?/){2})[^\s:/@"'<>]{0,200}:(?!\d{1,5}(?:["'][,}\]);]|</))[^\s@"'<>]{0,200}["'<>]\S{0,400}@([\w.\[-]+)"""
-)
-# Lo mismo justo antes de un correo, salvo que sea un puerto: «"https://h.pe:443","correo":"…"».
-URL_CON_CLAVE = re.compile(r""":(?:\\?/){2}[^\s:/@"'<>]*:(?!\d{1,5}(?:["'][,}\]);]|</|\\?/))[^\s@]*\Z""")
-# Una clave de URL que ya cubre la regla clave-en-url: no se repite como correo.
-CLAVE_DE_URL = re.compile(r"[A-Za-z0-9+.-]:(?:\\?/){2}[^\s:/@]*:(?!(?:\d{1,5}|\$?\{[\w.]+\}|\$\w+|%[sd])\\?/)[^\s@]*\Z")
+# Partes de una URL con clave: «esquema://usuario:clave@host».
+SEPARADOR = re.compile(r":(?:\\*/){2}")
+VARIABLE = r"(?:\$\{[A-Za-z_][\w.]*\}|\$[A-Z_][A-Z0-9_]*|\{[A-Za-z_][\w.]*\}|\{\{[A-Za-z_][\w.]*\}\}|%[sdv]|%\(\w+\)s|%[A-Z_]+%)"
+SOLO_VARIABLE = re.compile(VARIABLE)  # ${CLAVE:-valor} no: lleva dentro una clave de verdad
+CLAVE_NEUTRA = re.compile(r"\*+|x+|\.+|pass|password|passwd|pwd|secret|clave|contrase.a|changeme|token", re.I)
+HOST_CLARO = re.compile(r"localhost|[\w-]+(?:\.[\w-]+)+")
+HOST_VARIABLE = re.compile(VARIABLE + r"|\$\w+")
+PUERTO_Y_RUTA = re.compile(r"(?:\d{1,5}|\$?\{[\w.]+\}|\$\w+|%[sd])\\*/")
+PUERTO_CERRADO = re.compile(r"""\d{1,5}(?:/\d*)?(?:\\*["'][,}\]);]|</)""")  # «redis://c:6379","otra":…»
+# Justo antes de un correo, una URL con usuario y algo que no es un puerto.
+URL_CON_CLAVE = re.compile(r"""([A-Za-z0-9+.-]):(?:\\*/){2}[^\s:/@"'<>]*:(?!\d{1,5}(?:["'][,}\]);]|</))([^\s@]*)\Z""")
 RUTA_PERSONAL = re.compile(r"(?:/Users/|/home/|[A-Za-z]:\\{1,2}Users\\{1,2})([A-Za-z0-9][\w.-]*)")
 USUARIOS_NEUTROS = set(
     "user users usuario username runner runneradmin you tu name nombre me shared public default "
@@ -140,6 +142,33 @@ def huella(*partes):
 def plano(texto):
     """Minúsculas y sin tildes, para comparar términos."""
     return "".join(c for c in unicodedata.normalize("NFD", texto) if not unicodedata.combining(c)).lower()
+
+
+ESCAPE = re.compile(
+    r"\\+u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})|((?:%[0-9a-fA-F]{2})+|(?:\\+x[0-9a-fA-F]{2})+)|((?:\\[0-3][0-7]{2})+)|(&\#?\w{2,10};)"
+)
+
+
+def sin_escapes(texto):
+    """El texto con \\u00e9, %C3%A9, \\xc3\\xa9, \\303\\251 y &eacute; ya deshechos. No cambia el número de líneas."""
+
+    def deshacer(m):
+        letra, letra_larga, hexa, octal, entidad = m.groups()
+        if entidad:
+            nuevo = html.unescape(entidad)
+        elif letra or letra_larga:
+            n = int(letra or letra_larga, 16)
+            nuevo = chr(n) if n < 0x110000 and not 0xD800 <= n < 0xE000 else "?"
+        else:
+            octetos = bytes.fromhex(re.sub(r"[%\\x]", "", hexa)) if hexa else bytes(int(o, 8) for o in octal.split("\\")[1:])
+            nuevo = octetos.decode("utf-8", "cp1252")
+        return re.sub(r"[\r\n]", " ", nuevo)
+
+    for _ in range(3):  # %2540 lleva dos vueltas
+        antes, texto = texto, ESCAPE.sub(deshacer, texto)
+        if texto == antes:
+            break
+    return texto
 
 
 def de_utf8(datos):
@@ -579,6 +608,8 @@ def revisar_secretos(tmp, piezas, informe):
         elif "!" in f["File"]:
             dentro = " (dentro: %s)" % f["File"].split("!", 1)[1]
         columna = "" if dentro else columna_de(lineas, linea, f["Secret"])
+        if f["RuleID"] == "clave-en-url" and columna:
+            continue  # está escrita tal cual: la busca claves_de_url
         lugares = ["%s%s, línea %d%s" % (l, dentro, linea, columna) for l in piezas[n].lugares]
         # El mismo secreto en varias versiones del archivo = un solo hallazgo.
         informe.agregar(BLOQUEA, "secreto", f["RuleID"], lugares, "\0".join((f["RuleID"], f["Match"], f["Secret"])))
@@ -601,25 +632,89 @@ def ruc_valido(n):
     return resto % 10 == int(n[10])
 
 
-def privados_en(texto, tipo):
+def claves_de_url(texto):
+    """(nivel, valor que se muestra, valor que la identifica, posición, clave, arrobas que explica).
+
+    Nivel None: es una variable o un ejemplo, no hay nada que avisar. Lo dudoso se decide, nunca se calla.
+    """
+    for m in SEPARADOR.finditer(texto):
+        esquema = re.search(r"[A-Za-z][\w+.-]*\Z", texto[max(0, m.start() - 30) : m.start()])
+        resto = re.compile(r"\S{0,2000}").match(texto, m.end()).group()
+        usuario = re.match(r"[^\s:/]*:", resto)
+        if not esquema or not usuario or "@" not in resto[usuario.end() :]:
+            continue
+        inicio, usuario = m.end() + usuario.end(), usuario.group()[:-1]
+        if re.search(r"""["'][,;}\])]|</|["'<>]\Z""", usuario):  # la URL terminó antes: «"http://h.pe","correo":…»
+            continue
+        cola = resto[inicio - m.end() :]
+        limpia = re.match(r"""[^"'<>]*""", cola).group()  # con comillas puede ser ya otro dato del JSON
+        arrobas = [i for i, c in enumerate(limpia) if c == "@"]
+        posicion = m.start() - len(esquema.group())
+        web = re.search(r"https?\Z", esquema.group(), re.I) and PUERTO_Y_RUTA.match(cola)
+        valor = esquema.group() + "://…"
+        if resto.count("@") == 1:  # con dos, lo que sigue a la primera puede ser parte de la clave
+            valor += "@" + re.match(r"[\w.\[-]*", cola.partition("@")[2]).group()
+        host = re.match(r"@[\w.\[-]*", cola[arrobas[-1] :]).group() if arrobas else ""
+        entero = texto[posicion : inicio + (arrobas[-1] + len(host) if arrobas else len(cola))]
+        if not arrobas:
+            if re.search(r"@[\w.\[]", cola) and not PUERTO_CERRADO.match(cola) and not (web and HOST_CLARO.fullmatch(usuario)):
+                yield DECIDE, valor, entero, posicion, "", ()
+            continue
+        primera, clave = limpia[: arrobas[0]], limpia[: arrobas[-1]]
+        if not clave:
+            continue
+        explica = {inicio + arrobas[0]}
+        if web and HOST_CLARO.fullmatch(usuario) and not re.search("[:,;]", primera):
+            continue  # «https://h.pe:443/@x/y»
+        if SOLO_VARIABLE.fullmatch(clave) or CLAVE_NEUTRA.fullmatch(clave):
+            yield None, valor, entero, posicion, "", explica
+            continue
+        if not re.search(r"[/?,;&]", limpia[arrobas[0] : arrobas[-1]]):
+            explica.add(inicio + arrobas[-1])
+        dudosa = (
+            len(clave) < 3
+            or re.search(r"""[@"'<>]""", usuario)
+            or CLAVE_NEUTRA.fullmatch(primera)
+            or SOLO_VARIABLE.fullmatch(primera)  # «$A@bc» puede ser una clave entera
+            or re.match(r"\d{1,5}[,;&|)\]}]", clave)
+            or web and (HOST_VARIABLE.fullmatch(usuario) or HOST_CLARO.fullmatch(usuario))
+        )
+        if dudosa:
+            yield DECIDE, valor, entero, posicion, "", ()
+        else:
+            yield BLOQUEA, "clave-en-url", entero, posicion, clave, explica
+
+
+def privados_en(texto, tipo, secretos=None):
     """(clase, valor que se muestra, valor que lo identifica, posición) de cada dato personal o interno."""
+    explicadas = set()
+    for nivel, valor, entero, posicion, clave, arrobas in claves_de_url(texto):
+        explicadas.update(arrobas)
+        if nivel == BLOQUEA and secretos is not None:
+            secretos.add(clave)
+        if nivel:
+            yield "secreto" if nivel == BLOQUEA else "posible clave en una URL", valor, entero, posicion
     for m in CORREO.finditer(texto):
-        if CORREO_NEUTRO.match(m.group()):
+        # Solo se omite si un hallazgo de verdad ya cuenta esa arroba.
+        if CORREO_NEUTRO.match(m.group()) or m.start() + m.group().index("@") in explicadas:
             continue
         # Lo que va pegado delante, sin pasar de un espacio ni de una comilla que abre.
         pegado = re.search(r"\S*\Z", texto[max(0, m.start() - 600) : m.start()]).group()
+        detras = re.match(r"\S*", texto[m.end() : m.end() + 600]).group()
         antes = re.search(r"[^\"'<>`]*\Z", pegado).group()
-        if CLAVE_DE_URL.search(antes):
-            continue
-        if URL_CON_CLAVE.search(pegado) or re.search(r"\w[\"'`<>]\Z", pegado) and not re.search(r"</?\w+>\Z", pegado):
+        url = URL_CON_CLAVE.search(pegado)
+        if url and re.match(r"\d{1,5}\\*/", url.group(2)) and re.search(r"https?\Z", pegado[: url.end(1)]):
+            url = None  # «https://h.pe:443/ruta»: con otro esquema sería una clave
+        if url or re.search(r"[\w@][\"'`<>]\Z", pegado) and not re.search(r"</?\w+>\Z", pegado):
             antes = pegado
-        if re.search(r"[:/\\]|[^,;=(\[{|&*]\Z", antes) and not antes.lower().endswith("mailto:"):
-            # «usuario:clave@host» también tiene forma de correo: se avisa sin enseñarlo.
-            yield "correo o clave", "…@" + m.group().rpartition("@")[2].lower(), m.group(), m.start()
+        raro = re.search(r"[:/\\]|[^,;=(\[{|&*]\Z", antes) and not antes.lower().endswith("mailto:")
+        if raro or detras.startswith("@"):
+            # «usuario:clave@host» también tiene forma de correo: se avisa sin enseñarlo. Con otra
+            # arroba al lado, el «host» puede ser el final de la clave.
+            host = "…" if "@" in pegado + detras else m.group().rpartition("@")[2].lower()
+            yield "correo o clave", "…@" + host, m.group(), m.start()
         else:
             yield "correo", m.group().lower(), m.group().lower(), m.start()
-    for m in POSIBLE_CLAVE.finditer(texto):
-        yield "posible clave en una URL", "%s…@%s" % m.groups(), m.group(), m.start()
     for m in RUTA_PERSONAL.finditer(texto):
         if m.group(1).lower().rstrip(".") not in USUARIOS_NEUTROS:
             yield "ruta personal", m.group().rstrip("."), m.group().rstrip("."), m.start()
@@ -635,8 +730,14 @@ def privados_en(texto, tipo):
 
 
 def patron_de_terminos(terminos):
-    """Un término corto (menos de 4 letras) solo cuenta como palabra suelta."""
-    return [(t, re.compile(("%s" if len(t) > 3 else r"(?<![^\W_])%s(?![^\W_])") % re.escape(plano(t)))) for t in terminos]
+    """«Banco Norte» también es banco-norte, BANCO_NORTE y BancoNorte. Un término corto (menos de 4
+    letras) solo cuenta como palabra suelta."""
+    patrones = []
+    for t in terminos:
+        palabras = [p for p in re.split(r"[\s._-]+", plano(re.sub(r"(?<=[a-zà-ÿ])(?=[A-ZÀ-Ý])", " ", t))) if p]
+        patron = r"[\W_]{0,3}".join(map(re.escape, palabras)) or re.escape(plano(t))
+        patrones.append((t, re.compile(("%s" if len("".join(palabras)) > 3 else r"(?<![^\W_])%s(?![^\W_])") % patron)))
+    return patrones
 
 
 def revisar_archivos_y_privados(piezas, terminos, informe):
@@ -661,30 +762,37 @@ def revisar_archivos_y_privados(piezas, terminos, informe):
         partes = [(t, True) for t in textos]
         if p.tipo == "archivo":
             partes.append(("\n".join(p.nombres), False))
-        for texto, con_linea in partes:
-
-            saltos = [m.start() for m in re.finditer("\n", texto)] if con_linea else []
-
-            def lugares(posicion, con_columna=False):
-                if not con_linea:
-                    return p.lugares
-                linea = bisect.bisect_left(saltos, posicion)
-                donde = ", línea %d" % (linea + 1)
-                if con_columna:
-                    donde += ", columna %d" % (posicion - (saltos[linea - 1] if linea else -1))
-                return [l + donde for l in p.lugares]
-
+        for original, con_linea in partes:
             vistos = set()
-            for clase, valor, clave, posicion in privados_en(texto, p.tipo):
-                if (clase, clave) not in vistos:  # basta el primero de cada pieza
-                    vistos.add((clase, clave))
-                    informe.agregar(DECIDE, clase, valor, lugares(posicion, "clave" in clase), clave)
-            llano = plano(texto)
-            for termino, patron in patrones:
-                m = patron.search(llano)
-                if m:
-                    linea = ", línea %d" % (llano.count("\n", 0, m.start()) + 1) if con_linea else ""
-                    informe.agregar(DECIDE, "término privado", termino, [l + linea for l in p.lugares], plano(termino))
+            limpio = sin_escapes(original)
+            for texto in [original] if limpio == original else [original, limpio]:
+                buscar_en(p, texto, con_linea, texto is original, vistos, patrones, informe)
+
+
+def buscar_en(p, texto, con_linea, con_columna, vistos, patrones, informe):
+    saltos = [m.start() for m in re.finditer("\n", texto)] if con_linea else []
+
+    def lugares(posicion, columna=False):
+        if not con_linea:
+            return p.lugares
+        linea = bisect.bisect_left(saltos, posicion)
+        donde = ", línea %d" % (linea + 1)
+        if columna and con_columna:
+            donde += ", columna %d" % (posicion - (saltos[linea - 1] if linea else -1))
+        return [l + donde for l in p.lugares]
+
+    for clase, valor, clave, posicion in privados_en(texto, p.tipo, informe.secretos):
+        visto = (clase, sin_escapes(clave).strip())
+        if visto not in vistos:  # basta el primero de cada pieza
+            vistos.add(visto)
+            nivel = BLOQUEA if clase == "secreto" else DECIDE
+            informe.agregar(nivel, clase, valor, lugares(posicion, clase == "secreto" or "clave" in clase), clave)
+    llano = plano(texto)
+    for termino, patron in patrones:
+        m = patron.search(llano)
+        if m:
+            linea = ", línea %d" % (llano.count("\n", 0, m.start()) + 1) if con_linea else ""
+            informe.agregar(DECIDE, "término privado", termino, [l + linea for l in p.lugares], plano(termino))
 
 
 # --- Decisiones y salida ------------------------------------------------------

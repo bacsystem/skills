@@ -33,7 +33,7 @@ Al hacer público un repo se publica **todo**: cada commit de cada rama y de cad
 | **Lo decides tú** | Correo, ruta personal, RUC, IP o host interno, término privado, archivo que hay que abrir (PDF, imagen, zip), adjunto o artefacto que no se leyó | El usuario decide **uno por uno**: se publica o se saca |
 | **Aviso** | Licencia, README, protección de la rama, ajustes de GitHub | No bloquea |
 
-Las decisiones van en `~/.config/publicar-repo/<owner>--<repo>.decisiones`, una por línea, con el ID del reporte y la razón:
+Las decisiones van en `~/.config/publicar-repo/<owner>--<repo>.decisiones` (con `--local`, `<carpeta>.decisiones`; el reporte dice la ruta), una por línea, con el ID del reporte y la razón:
 
 ```
 c6b7807e44 RUC público de SUNAT, sale como ejemplo

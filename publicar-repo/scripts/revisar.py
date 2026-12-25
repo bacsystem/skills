@@ -104,6 +104,7 @@ OPACOS = set(
 
 
 CONTROL = re.compile(rb"[\x01-\x08\x0b\x0e-\x1a\x1c-\x1f]")
+CONTROL_EN_TEXTO = re.compile(CONTROL.pattern.decode("latin-1"))
 VENTANA, SOLAPE = 90000, 5000  # gitleaks lee por trozos de 100 KB y pierde lo que cruza el corte
 
 codecs.register_error("cp1252", lambda e: (e.object[e.start : e.end].decode("cp1252", "replace"), e.end))
@@ -498,7 +499,8 @@ def piezas_de_logs(base, informe, maximo):
         informe.fallos.append("hay corridas de CI sin terminar: espera a que acaben y repite")
     corridas = [c for c in corridas if c["status"] == "completed"]
     if len(corridas) > maximo:
-        informe.agregar(DECIDE, "logs de CI sin leer", "%d corridas más antiguas (sube --max-corridas)" % (len(corridas) - maximo), [])
+        omitidas = " ".join(sorted(str(c["id"]) for c in corridas[maximo:]))  # la decisión vale para estas
+        informe.agregar(DECIDE, "logs de CI sin leer", "%d corridas más antiguas (sube --max-corridas)" % (len(corridas) - maximo), [], omitidas)
     corridas = corridas[:maximo]
 
     # Cada reintento de una corrida guarda sus propios logs, y todos se publican.
@@ -749,11 +751,13 @@ def revisar_archivos_y_privados(piezas, terminos, informe):
         if p.tipo == "archivo":
             # Una decisión vale para esta versión: si el contenido cambia, se vuelve a decidir.
             version = hashlib.sha256(p.datos).hexdigest()
+            # Sin ceros parece texto y se busca igual, pero tantos caracteres de control son de un binario.
+            raro = any(len(CONTROL_EN_TEXTO.findall(t[:8192])) > 0.02 * len(t[:8192]) for t in textos)
             for ruta, lugar in zip(p.nombres, p.lugares):
                 base = os.path.basename(ruta)
                 if ARCHIVOS_PELIGROSOS.match(base) and not ARCHIVOS_DE_EJEMPLO.match(base):
                     informe.agregar(BLOQUEA, "archivo que no debe publicarse", ruta, [lugar], ruta + version)
-                elif not textos or base.rpartition(".")[2].lower() in OPACOS:
+                elif not textos or raro or base.rpartition(".")[2].lower() in OPACOS:
                     informe.agregar(DECIDE, "archivo que hay que mirar a mano", ruta, [lugar], version)
             if any(VOLCADO.search(t[:4096]) for t in textos):
                 informe.agregar(BLOQUEA, "volcado de base de datos", p.nombres[0], p.lugares, version)
@@ -891,7 +895,7 @@ def revisar(args, tmp, informe):
         actual = "refs/revision/HEAD"
         if b"github.com" in correr(["git", "-C", carpeta, "remote", "-v"]).stdout:
             informe.avisos.append("este repo ya está en GitHub: revisa owner/repo para incluir issues, PR y logs de CI")
-        if exigir(["git", "-C", carpeta, "status", "--porcelain"], "git status").strip():
+        if exigir(["git", "--no-optional-locks", "-C", carpeta, "status", "--porcelain"], "git status").strip():
             informe.avisos.append("hay cambios sin commit: no se revisaron")
     else:
         meta = gh_json("repos/" + args.repo)
@@ -938,6 +942,19 @@ def piezas_de_wiki(tmp, repo, informe):
     return list(piezas_de_git(copia, None, informe, "wiki: "))
 
 
+def borrar(tmp, informe):
+    shutil.rmtree(tmp, ignore_errors=True)
+    if os.path.exists(tmp):  # git deja archivos de solo lectura, y Windows no los borra
+        for carpeta, _, archivos in os.walk(tmp):
+            for ruta in [carpeta] + [os.path.join(carpeta, a) for a in archivos]:
+                if not os.path.islink(ruta):
+                    os.chmod(ruta, 0o700)
+        shutil.rmtree(tmp, ignore_errors=True)
+    if os.path.exists(tmp):
+        informe.fallos.append("la copia temporal no se pudo borrar")
+        print("Borra a mano %s: puede tener secretos en claro" % tmp, file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Revisa un repositorio antes de hacerlo público. Solo lee.")
     ap.add_argument("repo", nargs="?", help="owner/repo en GitHub")
@@ -981,7 +998,7 @@ def main():
         informe.fallos.append(str(e))
     finally:
         ignorar()
-        shutil.rmtree(tmp, ignore_errors=True)
+        borrar(tmp, informe)
     return imprimir(informe, decisiones, args.decisiones, alcance, args.todo)
 
 

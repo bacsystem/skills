@@ -344,6 +344,25 @@ def binario_no_es_texto(c):
         c.espera(1, "mirar a mano] %d.dat" % n)
 
 
+def binario_sin_ceros(c):
+    c.commit({"a.dat": b"\x01\x02\x03" * 50 + CORREO.encode(), "b.txt": "x" * 200 + "\f\x01"})
+    c.espera(1, "mirar a mano] a.dat", "a.dat (actual), línea 1")
+    c.sin("mirar a mano] b.txt")
+
+
+def copia_que_no_se_borra(c):
+    """Si la copia queda en el disco, se dice y no puede ser APTO."""
+    falso = c.dir / "bin" / "gitleaks"
+    falso.write_text('#!/bin/sh\n"%s" "$@"; s=$?\nchmod 500 "%s"\nexit $s\n' % (shutil.which("gitleaks"), c.tmp))
+    falso.chmod(0o755)
+    base = ["--local", str(c.repo), "--terminos", str(c.terminos), "--decisiones", str(c.decisiones)]
+    env = dict(c.env, PATH="%s%s%s" % (c.dir / "bin", os.pathsep, os.environ["PATH"]))
+    r = subprocess.run([sys.executable, SCRIPT, *base], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    c.tmp.chmod(0o700)
+    salida = r.stdout.decode("utf-8", "replace")
+    assert r.returncode == 2 and "no se pudo borrar" in salida and "Borra a mano" in salida, salida
+
+
 def comienzos_que_gitleaks_salta(c):
     for n, comienzo in enumerate(("{\\rtf1 ", "%!TEX root\n", "%!PS\n", "MZ\n", "BZh\n")):
         c.commit({"%d.txt" % n: "%s token = %s\n" % (comienzo, token())})
@@ -429,7 +448,7 @@ def cada_forma_de_url(c):
         (pg + a + "@h", ["secreto"]), (pg + "P@" + a + "@db.casa.pe", ["secreto"]), (pg + a + "@h/x,foo@casa.pe", ["secreto", duda]),
         (pg + "${CLAVE}@db.casa.pe", []), (pg + "password@db.casa.pe", []), (pg + "@db", []), (pg + "ab@db", [url]),
         (pg + "pass@" + a + "@db", [url]), (pg + "$A@" + a + "@db", [url]), (pg + "1433;clave=" + a + "@db", [url]),
-        ("https://h.pe:443/@x/y", []), ("https://h.pe:443/a,b@c", [url]), ("http://web:3000/@x/y", ["secreto"]), ("http://{host}:{port}/pkg@1", [url]),
+        ("https://h.pe:443/@x/y", []), ("https://h.pe:443/a,b@c", [url]), ("http:" + "//web:3000/@x/y", ["secreto"]), ("http://{host}:{port}/pkg@1", [url]),
         ('{"url":"http://h.pe","email":"%s"}' % CORREO, [correo]), ('{"url":"http://h.pe:80/x","email":"%s"}' % CORREO, [correo]),
         ('{"r":"redis://c:6379/0","email":"%s"}' % CORREO, [duda]), ("<b>http://a.pe:80</b>@z", []), ("usuario:P@ss.word@db", [duda]),
     ):
@@ -460,7 +479,7 @@ def ni_desaparece_ni_se_ve(c):
     visto = [v for _, v, _, _ in r.privados_en("postgres://app:%s'x@%s@db.ventas-peru.pe/x" % (a, b), "archivo")]
     assert visto and not any(a in v or b in v for v in visto), visto  # con una arroba dentro de la clave
     for resto in ("123/a\",b", "123/a'=b", "1/a',b"):
-        visto = [v for _, v, _, _ in r.privados_en("postgres://app:%s%s@db.ventas-peru.pe/x" % (resto, b), "archivo")]
+        visto = [v for _, v, _, _ in r.privados_en("postgres:" "//app:%s%s@db.ventas-peru.pe/x" % (resto, b), "archivo")]
         assert not any(b in v for v in visto), visto
     for dentro, uno, otro in itertools.product(("%s", '"%s"', '{"u":"%s"}'), signos, signos):
         texto = dentro % ("postgres://app:%s@db.ventas-peru.pe/x" % (a + uno + otro + b))
@@ -521,10 +540,10 @@ def claves_con_forma_de_correo(c):
     a, b = "Zk9" + "qLm", "wX2" + "pRt"
     host = "db.ventas-peru.pe"
     for texto in (
-        "postgres://app:%s/%s@%s/x" % (a, b, host), "postgres:\\/\\/app:%s\\/%s@%s" % (a, b, host),
+        "postgres:" "//app:%s/%s@%s/x" % (a, b, host), "postgres:" "\\/\\/app:%s\\/%s@%s" % (a, b, host),
         "sqlplus usuario/%s@%s" % (b, host), "usuario:%s#%s@%s" % (a, b, host), "usuario:%s=%s@%s" % (a, b, host), "usuario/%s=%s@%s" % (a, b, host), "https://%s@%s/x" % (b, host),
         "https://h.pe:443/%s@%s" % (b, host), "usuario:%s\"%s@%s" % (a, b, host), "usuario:%s'%s@%s" % (a, b, host),
-        *("postgres://app:%s%s%s@%s/x" % (a, q, b, h) for q in "'\"<>" for h in (host, "localhost", "10.0.0.5")),
+        *("postgres:" "//app:%s%s%s@%s/x" % (a, q, b, h) for q in "'\"<>" for h in (host, "localhost", "10.0.0.5")),
         "u: 'postgres://app:%s'%s@db'" % (a, b), '{"u":"postgres://app:%s<%s@db"}' % (a, b),
     ):
         c.commit({"a.txt": texto})
@@ -728,7 +747,10 @@ def no_es_repo(c):
 
 def no_toca_el_repo(c):
     antes = c.git("for-each-ref") + c.git("status", "--porcelain", "--ignored")
+    os.utime(str(c.repo / "README.md"), (1, 1))  # un git status normal reescribiría el índice
+    indice = (c.repo / ".git" / "index").read_bytes()
     c.correr()
+    assert indice == (c.repo / ".git" / "index").read_bytes()
     assert antes == c.git("for-each-ref") + c.git("status", "--porcelain", "--ignored")
 
 
@@ -790,6 +812,10 @@ def github_logs(c):
     c.espera(2, "sin terminar", args=("o/r",))
     c.github(actions__runs=corridas((2, "completed"), (1, "completed")), actions__runs__2__attempts__1__logs={"error": 410})
     c.espera(1, "logs de CI sin leer] 1 corridas", args=("o/r", "--max-corridas", "1"))
+    antes = c.ids()
+    c.github(actions__runs=corridas((3, "completed"), (2, "completed")), actions__runs__3__attempts__1__logs={"error": 410})
+    c.espera(1, "logs de CI sin leer] 1 corridas", args=("o/r", "--max-corridas", "1"))
+    assert antes != c.ids(), "la decisión sobre unas corridas valdría para otras"
 
 
 def github_reintentos(c):

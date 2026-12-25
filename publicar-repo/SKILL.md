@@ -41,7 +41,7 @@ c6b7807e44 RUC público de SUNAT, sale como ejemplo
 ```
 
 - La decisión sobre un archivo vale para ese contenido: si cambia, se vuelve a preguntar, y cada versión del historial se decide aparte.
-- `correo o clave …@host` (o `…@…`, si hay más de una arroba) y `posible clave en una URL`: podrían ser una clave (`usuario:clave@host`). El reporte la tapa y da la línea y la columna; abre el lugar para saberlo, y si es una clave, trátala como un secreto.
+- `correo o clave …@host` (o `…@…`, si hay más de una arroba) y `posible clave en una URL` o `en un campo`: podrían ser una clave (`usuario:clave@host`, `DB_PASSWORD=…`). El reporte la tapa y da la línea y la columna; abre el lugar para saberlo, y si es una clave, trátala como un secreto.
 - Sin razón, no cuenta. Lo que bloquea solo se descarta con `falso positivo: <por qué>`, y antes hay que abrir el lugar y comprobarlo.
 - La decisión es del usuario. No escribas una línea que no haya aprobado, ni apruebes varias juntas porque «parecen iguales».
 - Al enseñar un secreto, di la regla y el lugar, nunca el valor.
@@ -64,7 +64,7 @@ Si el repo **ya es público**, un secreto encontrado está comprometido aunque s
 - Con Ctrl-C o al cerrar la terminal, la copia temporal se borra. Con `kill -9` o si se apaga el equipo puede quedar en la carpeta temporal (`publicar-repo-*`), con los secretos en claro: bórrala.
 - No ve el historial de ediciones de issues y comentarios, que también es público, ni las imágenes pegadas en ellos.
 - No busca nombres de personas, teléfonos ni DNI por su cuenta: agrégalos a la lista de términos.
-- Un secreto sin forma reconocible (una contraseña corta en una frase) puede escaparse. `gitleaks` descarta por su cuenta lo que empieza por «true» o contiene «false»; las claves dentro de una URL se buscan aparte y no les afecta. Una `variable=clave@host` se muestra como un correo, porque tiene la misma forma. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».
+- Una contraseña se busca dentro de una URL y en un campo con nombre (`password`, `pwd`, `clave`, `secret`…). Puede escaparse si está en una frase, si tiene menos de 5 caracteres, si es solo letras o si el campo se llama de otra forma. `gitleaks` descarta por su cuenta lo que empieza por «true» o contiene «false»; las claves dentro de una URL se buscan aparte y no les afecta. Una `variable=clave@host` se muestra como un correo, porque tiene la misma forma. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».
 
 ## Errores comunes
 

@@ -85,7 +85,29 @@ HOST_VARIABLE = re.compile(VARIABLE + r"|\$\w+")
 PUERTO_Y_RUTA = re.compile(r"(?:\d{1,5}|\$?\{[\w.]+\}|\$\w+|%[sd])\\*/")
 PUERTO_CERRADO = re.compile(r"""\d{1,5}(?:/\d*)?(?:\\*["'][,}\]);]|</)""")  # «redis://c:6379","otra":…»
 # Justo antes de un correo, una URL con usuario y algo que no es un puerto.
-URL_CON_CLAVE = re.compile(r"""([A-Za-z0-9+.-]):(?:\\*/){2}[^\s:/@"'<>]*:(?!\d{1,5}(?:["'][,}\]);]|</))([^\s@]*)\Z""")
+URL_CON_CLAVE = re.compile(r"""([A-Za-z0-9+.-]):(?:\\*/){2}[^\s:/@"'<>]*:(?!\d{1,5}(?:["'][,}\]);]|</))(\S*)\Z""")
+# Una contraseña en un campo con nombre. La regla genérica de gitleaks no acepta casi ningún signo.
+CAMPO = (
+    r"(?P<campo%d>[\w.-]{0,40}?(?:(?i:password|passwd|passphrase|pwd|contrase[ñn]a|clave|secret)|(?<![A-Za-z])(?i:pass)|(?<=[a-z])Pass)"
+    r"(?![_-]?(?i:url|uri|file|path|hash|field|name|id|min|max|len|policy|reset|ref|type)(?![a-z]))(?:[_-][\w-]{1,20})?)"
+)
+CONTRASENA = re.compile(
+    r"(?<![\w.])(?:"
+    + CAMPO % 1 + r"""(?:\\*["'`])?\]?[ \t]*(?::=|=>|[:=])[ \t]*(?:[A-Za-z]{0,2}(?P<q>\\*["'`])(?P<v1>(?:(?!(?P=q))\S){5,200})(?P=q)|(?P<v2>[^\s"'`]\S{4,200}))"""
+    + "|" + CAMPO % 2 + r"""["'][ \t]+value=(?P<q2>["'])(?P<v3>[^\s"']{5,200})(?P=q2)"""
+    + "|" + CAMPO % 3 + r""">(?P<v4>[^\s<]{5,200})</"""
+    + r"""|(?P<campo4>(?i:password|identified[ ]by))[ \t]+'(?P<v5>[^\s']{5,200})')"""
+)
+PISTA = re.compile("[Pp](?:[Aa][Ss][Ss]|[Ww][Dd])|[Cc](?:[Oo][Nn][Tt][Rr][Aa][Ss][Ee]|[Ll][Aa][Vv][Ee])|[Ss][Ee][Cc][Rr][Ee][Tt]|[Ii][Dd][Ee][Nn][Tt][Ii][Ff][Ii][Ee][Dd] ")
+SIN_CLAVE = re.compile(
+    VARIABLE + r"""|\$\w+|\$[({].*|<[\w .:-]+>|\{\{.*|[*x.•-]+|[A-Za-z_./: -]+|[a-z][a-z+]*://.*|[/~.][\w./-]*""", re.I | re.S
+)
+# Una llamada, un atributo o una variable, no un valor: «os.getenv(», «req.body.password,».
+CODIGO = re.compile(
+    r"(?:[A-Za-z_$][\w$]*\??(?:\.|->|::))*[A-Za-z_$][\w$]*"
+    r"(?:[\[({](?:.*(?:[\[({)\]}][,;:)}\]]*|,|\)\{.*))?|(?:\.|->|::)[A-Za-z_$][\w$]*[,;)}\]]*|[,;)}\]]+)|[!\[({&]\W*", re.S
+)
+INDICE = re.compile(r"""[A-Za-z_$][\w$.]*(?:[\[(]\\*["'`]|\[\w*\][\w$.\[\]]*[,;)}]*\Z)""")  # «os.environ["X"]», «datos[0].clave»
 RUTA_PERSONAL = re.compile(r"(?:/Users/|/home/|[A-Za-z]:\\{1,2}Users\\{1,2})([A-Za-z0-9][\w.-]*)")
 USUARIOS_NEUTROS = set(
     "user users usuario username runner runneradmin you tu name nombre me shared public default "
@@ -499,7 +521,7 @@ def piezas_de_logs(base, informe, maximo):
         informe.fallos.append("hay corridas de CI sin terminar: espera a que acaben y repite")
     corridas = [c for c in corridas if c["status"] == "completed"]
     if len(corridas) > maximo:
-        omitidas = " ".join(sorted(str(c["id"]) for c in corridas[maximo:]))  # la decisión vale para estas
+        omitidas = " ".join(sorted("%d.%d" % (c["id"], c["run_attempt"]) for c in corridas[maximo:]))  # la decisión vale para estas
         informe.agregar(DECIDE, "logs de CI sin leer", "%d corridas más antiguas (sube --max-corridas)" % (len(corridas) - maximo), [], omitidas)
     corridas = corridas[:maximo]
 
@@ -616,6 +638,7 @@ def revisar_secretos(tmp, piezas, informe):
         # El mismo secreto en varias versiones del archivo = un solo hallazgo.
         informe.agregar(BLOQUEA, "secreto", f["RuleID"], lugares, "\0".join((f["RuleID"], f["Match"], f["Secret"])))
         informe.secretos.add(f["Secret"])
+        informe.hallazgos.pop(huella("posible clave en un campo", f["Secret"]), None)  # ya bloquea
     if not visto:
         raise NoSePudo("gitleaks no detectó el secreto de prueba: no está revisando")
 
@@ -641,7 +664,7 @@ def claves_de_url(texto):
     """
     for m in SEPARADOR.finditer(texto):
         esquema = re.search(r"[A-Za-z][\w+.-]*\Z", texto[max(0, m.start() - 30) : m.start()])
-        resto = re.compile(r"\S{0,2000}").match(texto, m.end()).group()
+        resto = re.compile(r"\S{0,8000}").match(texto, m.end()).group()
         usuario = re.match(r"[^\s:/]*:", resto)
         if not esquema or not usuario or "@" not in resto[usuario.end() :]:
             continue
@@ -653,9 +676,7 @@ def claves_de_url(texto):
         arrobas = [i for i, c in enumerate(limpia) if c == "@"]
         posicion = m.start() - len(esquema.group())
         web = re.search(r"https?\Z", esquema.group(), re.I) and PUERTO_Y_RUTA.match(cola)
-        valor = esquema.group() + "://…"
-        if resto.count("@") == 1:  # con dos, lo que sigue a la primera puede ser parte de la clave
-            valor += "@" + re.match(r"[\w.\[-]*", cola.partition("@")[2]).group()
+        valor = esquema.group() + "://…"  # sin el host: puede ser el final de una clave
         host = re.match(r"@[\w.\[-]*", cola[arrobas[-1] :]).group() if arrobas else ""
         entero = texto[posicion : inicio + (arrobas[-1] + len(host) if arrobas else len(cola))]
         if not arrobas:
@@ -687,6 +708,31 @@ def claves_de_url(texto):
             yield BLOQUEA, "clave-en-url", entero, posicion, clave, explica
 
 
+def contrasenas(texto):
+    """(campo, inicio, valor) de cada contraseña escrita en un campo con nombre."""
+    visto = 0
+    for pista in PISTA.finditer(texto):  # buscar CONTRASENA en todo el texto tarda diez veces más
+        inicio = re.search(r"[\w.-]*\Z", texto[max(visto, pista.start() - 60) : pista.start()]).start() + max(visto, pista.start() - 60)
+        m = pista.start() >= visto and CONTRASENA.match(texto, inicio)
+        if not m:
+            continue
+        visto = m.end()
+        campo = m.group("campo1") or m.group("campo2") or m.group("campo3") or m.group("campo4")
+        grupo = next(g for g in ("v1", "v2", "v3", "v4", "v5") if m.group(g))
+        valor = m.group(grupo)
+        if grupo == "v2" and INDICE.match(valor):
+            continue
+        if grupo == "v2":  # sin comillas: hasta el campo siguiente o la comilla que cierra
+            valor = re.split(r"""[;&,](?=[\w ]+=|\Z)|\\*["'`](?=[\s,;)}\]]|\Z)""", valor)[0]
+            mezcla = re.search("[A-Z]", valor) and re.search("[a-z]", valor) and re.search("[0-9]", valor)
+            if CODIGO.fullmatch(valor) and not (mezcla and re.fullmatch(r"[\w.]+", valor)):
+                continue
+        if len(valor) >= 5 and not SIN_CLAVE.fullmatch(valor) and not CLAVE_NEUTRA.fullmatch(valor):
+            # Dentro de una URL, lo que parece el nombre del campo puede ser parte de su clave.
+            en_url = "://" in re.search(r"\S*\Z", texto[max(0, m.start() - 600) : m.start()]).group()
+            yield "…" if en_url else campo, m.start(grupo), valor
+
+
 def privados_en(texto, tipo, secretos=None):
     """(clase, valor que se muestra, valor que lo identifica, posición) de cada dato personal o interno."""
     explicadas = set()
@@ -696,6 +742,11 @@ def privados_en(texto, tipo, secretos=None):
             secretos.add(clave)
         if nivel:
             yield "secreto" if nivel == BLOQUEA else "posible clave en una URL", valor, entero, posicion
+    for campo, posicion, valor in contrasenas(texto):
+        explicadas.update(posicion + i for i, c in enumerate(valor) if c == "@")
+        if secretos is not None:
+            secretos.add(valor)
+        yield "posible clave en un campo", campo + "=…", valor, posicion
     for m in CORREO.finditer(texto):
         # Solo se omite si un hallazgo de verdad ya cuenta esa arroba.
         if CORREO_NEUTRO.match(m.group()) or m.start() + m.group().index("@") in explicadas:
@@ -707,7 +758,7 @@ def privados_en(texto, tipo, secretos=None):
         url = URL_CON_CLAVE.search(pegado)
         if url and re.match(r"\d{1,5}\\*/", url.group(2)) and re.search(r"https?\Z", pegado[: url.end(1)]):
             url = None  # «https://h.pe:443/ruta»: con otro esquema sería una clave
-        if url or re.search(r"[\w@][\"'`<>]\Z", pegado) and not re.search(r"</?\w+>\Z", pegado):
+        if url or re.search(r"\w[\"'`<>]\Z", pegado) and not re.search(r"</?\w+>\Z", pegado):
             antes = pegado
         raro = re.search(r"[:/\\]|[^,;=(\[{|&*]\Z", antes) and not antes.lower().endswith("mailto:")
         if raro or detras.startswith("@"):

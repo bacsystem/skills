@@ -55,7 +55,10 @@ print(json.dumps([r] if "--slurp" in args else r))
 
 
 def token():
-    return "gh" + "p_" + "".join(random.SystemRandom().choice(string.ascii_letters + string.digits) for _ in range(36))
+    while True:
+        t = "gh" + "p_" + "".join(random.SystemRandom().choice(string.ascii_letters + string.digits) for _ in range(36))
+        if not re.search("false|null$", t, re.I):  # gitleaks los descarta: 1 de cada 100 000
+            return t
 
 
 class Caso:
@@ -334,7 +337,7 @@ def clave_que_empieza_por_numeros(c):
     c.sin("p.txt")
     # Con una variable como host no se sabe si es un host o un usuario: no bloquea, pero se pregunta.
     c.commit({"v.txt": "http://$HOST:$PORT/pkg@1 https://${U}:$abc/%s@10.0.0.5/x https://$U:123/%s@h/x" % (clave[4:], clave[4:])})
-    c.espera(1, "Bloquea (5)", "posible clave en una URL] http://…@1", "posible clave en una URL] https://…")
+    c.espera(1, "Bloquea (5)", "posible clave en una URL] http://… — v.txt", "posible clave en una URL] https://… — v.txt")
     c.sin(clave[4:])
 
 
@@ -447,7 +450,7 @@ def cada_forma_de_url(c):
     for texto, clases in (
         (pg + a + "@h", ["secreto"]), (pg + "P@" + a + "@db.casa.pe", ["secreto"]), (pg + a + "@h/x,foo@casa.pe", ["secreto", duda]),
         (pg + "${CLAVE}@db.casa.pe", []), (pg + "password@db.casa.pe", []), (pg + "@db", []), (pg + "ab@db", [url]),
-        (pg + "pass@" + a + "@db", [url]), (pg + "$A@" + a + "@db", [url]), (pg + "1433;clave=" + a + "@db", [url]),
+        (pg + "pass@" + a + "@db", [url]), (pg + "$A@" + a + "@db", [url]), (pg + "1433;clave=" + a + "@db", [url, "posible clave en un campo"]),
         ("https://h.pe:443/@x/y", []), ("https://h.pe:443/a,b@c", [url]), ("http:" + "//web:3000/@x/y", ["secreto"]), ("http://{host}:{port}/pkg@1", [url]),
         ('{"url":"http://h.pe","email":"%s"}' % CORREO, [correo]), ('{"url":"http://h.pe:80/x","email":"%s"}' % CORREO, [correo]),
         ('{"r":"redis://c:6379/0","email":"%s"}' % CORREO, [duda]), ("<b>http://a.pe:80</b>@z", []), ("usuario:P@ss.word@db", [duda]),
@@ -455,6 +458,10 @@ def cada_forma_de_url(c):
         salida = list(r.privados_en(texto, "archivo"))
         assert [s[0] for s in salida] == clases, "%s: %s" % (texto, salida)
     assert [s[1] for s in salida] == ["…@…"], salida  # «ss.word» no es un host
+    for texto, visto in (
+        (pg + "x@y,foo@db.casa.pe", "…@…"), (pg + "1433;x-clave=" + a + "@db", "…=…"), ("DB_PASSWORD=" + a, "DB_PASSWORD=…"),
+    ):
+        assert visto in [s[1] for s in r.privados_en(texto, "archivo")], texto
 
 
 def ni_desaparece_ni_se_ve(c):
@@ -501,6 +508,38 @@ def claves_con_arroba(c):
     c.commit({"p.json": '{"api":"http://localhost:3000/v1","password":"P@%s"}' % b, "r.json": '{"r":"redis://c:6379/0","p":"P@%s"}' % b})
     c.correr()
     c.sin(b)
+
+
+def clave_en_un_campo(c):
+    a, b = "Zk9" + "q", "Lm2w" + "X7"
+    formas = (
+        "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: %s\n", "x\n\n\nspring.datasource.password=%s", 'x\n\n\n{"user":"a","password":"%s"}',
+        'x\n\n\n"Server=h;Password=%s;Encrypt=false"', "x\n\n\nconst c = { dbPass: '%s' }", 'x\n\n\n<add key="Password" value="%s"/>',
+        "x\n\n\n<password>%s</password>", "x\n\n\nALTER USER a WITH PASSWORD '%s';", "x\n\n\nexport DB_PASS=%s", "x\n\n\ncontraseña: %s",
+        'x\n\n\n{"u":"mongodb://localhost:27017/tienda","password":"%s"}', 'x\n\n\nos.environ["DB_PASSWORD"] = "%s"', "x\n\n\nDB_PASSWORD_PROD='%s'",
+    )
+    for n, forma in enumerate(formas):
+        for k, signo in enumerate("!@#$&*"):
+            c.commit({"%d-%d.txt" % (n, k): forma % (a + signo + b)})
+        c.espera(1, *["%d-%d.txt (actual), línea 4" % (n, k) for k in range(6)], args=("--local", str(c.repo), "--todo"))
+        c.sin(a, b)
+    valor = "Zk9" + "qLm2wX7pRt4vNb8"
+    c.git("checkout", "-q", "--orphan", "nueva")
+    c.git("rm", "-rqf", ".")
+    c.commit({"g.txt": 'api_secret = "%s"' % valor})
+    c.git("branch", "-q", "-D", "main")
+    c.espera(1, "Bloquea (1)", "generic-api-key")
+    c.sin("en un campo", valor)  # gitleaks ya la dio
+
+
+def campos_sin_clave(c):
+    c.commit({"a.txt": "\n".join((
+        'password = os.environ["DB_PASSWORD"]', "password: string;", "password=req.body.password,", "password: ${{ secrets.X1 }}", "PASSWORD=${DB_PASS1:?x}",
+        'password: "Enter your password"', '"password": "%s"', 'password = getenv("P1")', "password_url=https://a1.pe/x", 'type="password"', "secret: /run/secrets/db1",
+        "password=<your-password>", "pwd = hashlib.sha256(b).hexdigest()", "bypass: abc123!", "pass: {{ .Values.p1 }}", "const clave = datos[0].clave1;",
+        "password: Optional[str] = None", "password=self.password2,", "PASSWORD=changeme", 'password != "x1y2z3"', "password:function(e){return",
+    ))})
+    c.espera(0)
 
 
 def correos_junto_a_false(c):
@@ -816,6 +855,11 @@ def github_logs(c):
     c.github(actions__runs=corridas((3, "completed"), (2, "completed")), actions__runs__3__attempts__1__logs={"error": 410})
     c.espera(1, "logs de CI sin leer] 1 corridas", args=("o/r", "--max-corridas", "1"))
     assert antes != c.ids(), "la decisión sobre unas corridas valdría para otras"
+    antes, datos = c.ids(), corridas((3, "completed"), (2, "completed"))
+    datos["workflow_runs"][1]["run_attempt"] = 2  # relanzada: tiene logs nuevos
+    c.github(actions__runs=datos, actions__runs__3__attempts__1__logs={"error": 410})
+    c.espera(1, "logs de CI sin leer] 1 corridas", args=("o/r", "--max-corridas", "1"))
+    assert antes != c.ids(), "la decisión valdría para los logs de un intento nuevo"
 
 
 def github_reintentos(c):

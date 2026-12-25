@@ -41,7 +41,7 @@ c6b7807e44 RUC público de SUNAT, sale como ejemplo
 ```
 
 - La decisión sobre un archivo vale para ese contenido: si cambia, se vuelve a preguntar, y cada versión del historial se decide aparte.
-- `correo o clave …@host`: tiene forma de correo, pero podría ser una clave (`usuario:clave@host`). El reporte la tapa; abre el lugar para saberlo, y si es una clave, trátala como un secreto.
+- `correo o clave …@host` y `posible clave en una URL`: podrían ser una clave (`usuario:clave@host`). El reporte la tapa y da la línea y la columna; abre el lugar para saberlo, y si es una clave, trátala como un secreto.
 - Sin razón, no cuenta. Lo que bloquea solo se descarta con `falso positivo: <por qué>`, y antes hay que abrir el lugar y comprobarlo.
 - La decisión es del usuario. No escribas una línea que no haya aprobado, ni apruebes varias juntas porque «parecen iguales».
 - Al enseñar un secreto, di la regla y el lugar, nunca el valor.
@@ -60,7 +60,7 @@ Si el repo **ya es público**, un secreto encontrado está comprometido aunque s
 - No lee imágenes, PDF ni documentos de Office: los lista para abrirlos a mano. `gitleaks` sí abre los `.zip` y similares.
 - `gitleaks` salta archivos por su nombre o por cómo empiezan, y no lee UTF-16; el script lo compensa, pero dentro de un `.zip` no puede.
 - En los logs de CI no busca IP ni hosts internos: los de las máquinas de GitHub lo llenarían de ruido. Secretos, correos, rutas personales, RUC y términos sí.
-- Si se corta con `kill -9` o se apaga el equipo, puede quedar la copia en la carpeta temporal (`publicar-repo-*`): bórrala.
+- Con Ctrl-C o al cerrar la terminal, la copia temporal se borra. Con `kill -9` o si se apaga el equipo puede quedar en la carpeta temporal (`publicar-repo-*`), con los secretos en claro: bórrala.
 - No ve el historial de ediciones de issues y comentarios, que también es público, ni las imágenes pegadas en ellos.
 - No busca nombres de personas, teléfonos ni DNI por su cuenta: agrégalos a la lista de términos.
 - Un secreto sin forma reconocible (una contraseña corta en una frase) puede escaparse. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».

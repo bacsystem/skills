@@ -37,6 +37,8 @@ if args[:2] == ["auth", "git-credential"]:
 ruta = args[1].split("?")[0]
 if ruta == "graphql" and "pullRequests" in " ".join(args):
     ruta = "forzados"
+elif ruta == "graphql" and "pullRequest(number:5)" in " ".join(args):
+    ruta = "forzados_de_un_pr"
 if ruta.endswith("/activity"):
     ruta += "/" + args[1].split("activity_type=")[1].split("&")[0]
 r = json.load(open(os.environ["GH_DATOS"])).get(ruta)
@@ -127,7 +129,7 @@ class Caso:
         for lista in ("activity/force_push", "activity/branch_deletion", "issues", "issues/comments", "pulls/comments", "comments", "labels", "milestones", "releases"):
             datos["%s/%s" % (base, lista)] = []
         for ruta, valor in cambios.items():
-            clave = ruta if ruta in ("graphql", "forzados") else (base + "/" + ruta.replace("__", "/")).rstrip("/")
+            clave = ruta if ruta in ("graphql", "forzados", "forzados_de_un_pr") else (base + "/" + ruta.replace("__", "/")).rstrip("/")
             if clave == base:
                 datos[base].update(valor)
             else:
@@ -277,6 +279,12 @@ def otras_codificaciones(c):
         c.git("branch", "-q", "-m", "main")
 
 
+def utf16_de_otro_alfabeto(c):
+    c.terminos.write_text("Łódź\n", encoding="utf-8")
+    c.commit({"a.txt": "klient Łódź".encode("utf-16")})
+    c.espera(1, "término privado] Łódź")
+
+
 def latin1(c):
     """Un solo byte suelto no puede estropear el resto del archivo, que es UTF-8."""
     c.terminos.write_text("Peñarol\n", encoding="utf-8")
@@ -299,8 +307,10 @@ def un_cero_suelto(c):
 
 
 def marca_falsa(c):
-    c.commit({"package-lock.json": b"\xff\xfe\ntoken = " + token().encode() + b"\n"})
-    c.espera(1, "package-lock.json (actual), línea 2")
+    """Empieza como UTF-16, pero es texto normal: se busca todo igual, también tras el corte de lectura."""
+    cola = "x" * 124950 + ' "%s"\n' % token() + "y" * 40000
+    c.commit({"package-lock.json": b"\xff\xfe\n-- MySQL dump\ntoken = %s\n%s de Acm\xc3\xa9\n%s" % tuple(x.encode() for x in (token(), CORREO, cola))})
+    c.espera(1, "Bloquea (3)", "package-lock.json (actual), línea 3", "package-lock.json (actual), línea 5", "volcado", CORREO, "Acmé")
 
 
 def clave_que_empieza_por_numeros(c):
@@ -309,8 +319,11 @@ def clave_que_empieza_por_numeros(c):
         c.commit({"%d.txt" % n: url % clave})
         c.espera(1, "Bloquea (%d)" % (n + 1), "%d.txt (actual)" % n)
         c.sin(clave[4:])
-    c.commit({"p.txt": "https://h.pe:8080/npm/paquete@latest http://localhost:3000/@x/y@1"})
-    c.espera(1, "Bloquea (4)")
+    c.commit({"q.txt": "https://h.pe:443/a,postgres://app:%s@localhost/x" % clave[4:]})
+    c.espera(1, "Bloquea (5)", "q.txt (actual)")
+    c.sin(clave[4:])
+    c.commit({"p.txt": "https://h.pe:8080/npm/paquete@latest http://localhost:3000/@x/y@1 http://localhost:${PORT}/@vite/client http://127.0.0.1:$PORT/npm/react@18 http://localhost:{puerto}/@x"})
+    c.espera(1, "Bloquea (5)")
     c.sin("p.txt")
 
 
@@ -341,7 +354,7 @@ def archivo_largo(c):
 
 def dos_en_una_linea(c):
     c.commit({"a.json": '{"a":"%s","b":"%s"}' % (token(), token())})
-    c.espera(1, "Bloquea (2)")
+    c.espera(1, "Bloquea (2)", "línea 1, columna 7", "línea 1, columna 54")
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("uno.txt", token() + "\n")
@@ -357,13 +370,26 @@ def secreto_en_el_nombre(c):
     c.sin(t)
 
 
+def el_tapado_no_rompe_el_reporte(c):
+    c.commit({"docker/postgres/foto.png": "x", "a.yml": "postgres://app:postgres@localhost/x"})
+    c.espera(1, "docker/postgres/foto.png (actual)")
+    c.sin("[secreto]/")
+
+
+def linea_de_cada_dato(c):
+    c.commit({"a.txt": "uno\n%s\ncontacto:%s\nde Acmé\n" % (CORREO, "beto@ventas-peru.pe")})
+    c.espera(1, "%s — a.txt (actual), línea 2" % CORREO, "a.txt (actual), línea 3, columna 10", "Acmé — a.txt (actual), línea 4")
+
+
 def claves_con_forma_de_correo(c):
     a, b = "Zk9" + "qLm", "wX2" + "pRt"
     host = "db.ventas-peru.pe"
     for texto in (
         "postgres://app:%s/%s@%s/x" % (a, b, host), "postgres:\\/\\/app:%s\\/%s@%s" % (a, b, host),
         "sqlplus usuario/%s@%s" % (b, host), "usuario:%s#%s@%s" % (a, b, host), "usuario:%s=%s@%s" % (a, b, host), "usuario/%s=%s@%s" % (a, b, host), "https://%s@%s/x" % (b, host),
-        "https://h.pe:443/%s@%s" % (b, host),
+        "https://h.pe:443/%s@%s" % (b, host), "usuario:%s\"%s@%s" % (a, b, host), "usuario:%s'%s@%s" % (a, b, host),
+        *("postgres://app:%s%s%s@%s/x" % (a, q, b, h) for q in "'\"<>" for h in (host, "localhost", "10.0.0.5")),
+        "u: 'postgres://app:%s'%s@db'" % (a, b), '{"u":"postgres://app:%s<%s@db"}' % (a, b),
     ):
         c.commit({"a.txt": texto})
         c.espera(1, "a.txt (actual)")
@@ -377,6 +403,9 @@ def correos_pegados(c):
         correo = "ana%d@ventas-peru.pe" % n
         c.commit({"%d.txt" % n: forma % correo})
         c.espera(1, "[correo] " + correo)
+    c.commit({"y.txt": '{"url":"http://localhost:3000","otra":"x"} {"r":["redis://cache:6379"],"v":"@x/y"} <b>http://a.pe:80</b>@z'})
+    c.correr()
+    c.sin("y.txt")
     c.commit({"z.txt": "https://tienda.pe?m=otra@ventas-peru.pe"})
     c.espera(1, "correo o clave] …@ventas-peru.pe")
 
@@ -390,16 +419,19 @@ def todos_los_lugares(c):
 
 def señales(c):
     """Cerrar la terminal o parar el proceso no puede dejar la copia en disco."""
-    c.commit({"d/%d.txt" % n: str(n) for n in range(2000)})
-    for s in (signal.SIGTERM, signal.SIGHUP):
+    c.commit({"d/%d.txt" % n: str(n) for n in range(4000)})
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         p = subprocess.Popen(
             [sys.executable, SCRIPT, "--local", str(c.repo), "--terminos", str(c.terminos), "--decisiones", str(c.decisiones)],
             env=c.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         limite = time.time() + 30
-        while not list(c.tmp.glob("publicar-repo-*/piezas/5")) and p.poll() is None and time.time() < limite:
+        while not list(c.tmp.glob("publicar-repo-*/piezas/3000")) and p.poll() is None and time.time() < limite:
             time.sleep(0.005)
         assert p.poll() is None, "terminó antes de la señal"
         p.send_signal(s)
+        time.sleep(0.03)
+        if p.poll() is None:  # al cerrar una terminal suelen llegar dos
+            p.send_signal(s)
         assert p.wait() == 2, "exit %s con %s" % (p.returncode, s)
         assert not list(c.tmp.glob("publicar-repo-*")), "quedó la copia con %s" % s
 
@@ -420,7 +452,7 @@ def misma_fuga_un_hallazgo(c):
     c.commit({"a.txt": "k=%s\n" % t})
     c.commit({"a.txt": "otra\nk=%s\n" % t})
     c.espera(1, "Bloquea (1)")
-    assert "(actual), línea 2; a.txt (historial" in c.salida, c.salida
+    assert "(actual), línea 2, columna 3; a.txt (historial" in c.salida, c.salida
 
 
 def archivos_peligrosos(c):
@@ -694,8 +726,11 @@ def github_commits_sueltos(c):
     c.espera(2, "no se pudo traer el commit 12121212", args=("o/r",))
     c.github(activity__force_push={"error": 403})
     c.espera(2, "activity", args=("o/r",))
-    c.github(forzados=forzados(None, total=101))
-    c.espera(2, "más push forzados", args=("o/r",))
+    pagina = {"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": [{"beforeCommit": {"oid": sha}}, {"beforeCommit": None}]}}}}}
+    c.github(forzados=forzados(None, total=2), forzados_de_un_pr=pagina)  # más de una página de un mismo PR
+    c.espera(1, "conf.py (historial", args=("o/r",))
+    c.github(forzados=forzados(None, total=3), forzados_de_un_pr=pagina)
+    c.espera(2, "no se leyeron todos los push forzados del PR #5", args=("o/r",))
 
 
 def github_refs_de_reemplazo(c):

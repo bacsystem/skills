@@ -57,7 +57,7 @@ regexes = [
 [[rules.allowlists]]
 # «https://host.pe:8080/ruta@x» es un puerto. Con otro esquema sería una clave que empieza por números.
 regexTarget = "match"
-regexes = ['''^https?:(?:\\?/){2}(?:localhost|[\w-]+(?:\.[\w-]+)+):\d{1,5}\\?/''']
+regexes = ['''^https?:(?:\\?/){2}(?:localhost|[\w-]+(?:\.[\w-]+)+):(?:\d{1,5}|\$?\{[\w.]+\}|\$\w+|%[sd])\\?/[^\s:,;@]*@[\w.\[-]$''']
 """
 
 ARCHIVOS_PELIGROSOS = re.compile(
@@ -75,6 +75,11 @@ CORREO_NEUTRO = re.compile(
     r"|.*\.(test|invalid|example|localhost|png|jpe?g|svg|gif|webp|js|ts|css))$",
     re.I,
 )
+# Una clave con comillas, «<» o «>». Puede ser el final de un JSON compacto, así que no bloquea: se decide.
+POSIBLE_CLAVE = re.compile(
+    r"""([A-Za-z][\w+.-]{0,30}:(?:\\?/){2})[^\s:/@"'<>]{0,200}:(?!\d{1,5}(?:["'][,}\]);]|</))[^\s@"'<>]{0,200}["'<>][^\s@]{0,200}@([\w.\[-]+)"""
+)
+URL_CON_CLAVE = re.compile(r""":(?:\\?/){2}[^\s:/@"'<>]*:[^\s@]*\Z""")
 # Una clave de URL que ya cubre la regla clave-en-url: no se repite como correo.
 CLAVE_DE_URL = re.compile(r":(?:\\?/){2}[^\s:/@]*:(?!\d{1,5}\\?/)[^\s@]*\Z")
 RUTA_PERSONAL = re.compile(r"(?:/Users/|/home/|[A-Za-z]:\\{1,2}Users\\{1,2})([A-Za-z0-9][\w.-]*)")
@@ -135,8 +140,13 @@ def plano(texto):
     return "".join(c for c in unicodedata.normalize("NFD", texto) if not unicodedata.combining(c)).lower()
 
 
+def de_utf8(datos):
+    """Un byte suelto que no es UTF-8 se lee como Windows-1252."""
+    return datos.decode("utf-8", "cp1252")
+
+
 def a_texto(datos, tipo="archivo"):
-    """El texto, o None si es un binario. Un byte que no es UTF-8 se lee como Windows-1252."""
+    """El texto, o None si es un binario."""
     codigo = None
     if datos[:4] in (b"\xff\xfe\0\0", b"\0\0\xfe\xff"):
         codigo = "utf-32"
@@ -160,7 +170,16 @@ def a_texto(datos, tipo="archivo"):
         if tipo == "archivo":
             return None
         datos = datos.replace(b"\0", b"")  # un log o un comentario siempre es texto
-    return datos.decode("utf-8", "cp1252")
+    return de_utf8(datos)
+
+
+def lecturas(datos, tipo="archivo"):
+    """Los textos que puede haber en los datos: ninguno si es un binario, dos si la codificación es dudosa."""
+    texto = a_texto(datos, tipo)
+    if texto is None:
+        return []
+    simple = de_utf8(re.sub(rb"^(\xff\xfe|\xfe\xff)", b"", datos.replace(b"\0", b"")))
+    return [texto] if simple == texto else [texto, simple]
 
 
 class Pieza:
@@ -309,6 +328,11 @@ timelineItems(itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT],first:100){filteredCount
 nodes{... on HeadRefForcePushedEvent{beforeCommit{oid}}}}}}}}"""
 
 
+CONSULTA_UN_PR = """query($o:String!,$r:String!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:%d){
+timelineItems(itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT],first:100,after:$endCursor){pageInfo{hasNextPage endCursor}
+nodes{... on HeadRefForcePushedEvent{beforeCommit{oid}}}}}}}"""
+
+
 def gh_graphql(repo, consulta, que):
     dueno, nombre = repo.split("/")
     campos = ["-f", "query=" + consulta, "-f", "o=" + dueno, "-f", "r=" + nombre]
@@ -324,9 +348,13 @@ def commits_sueltos(repo):
     for pagina in gh_graphql(repo, CONSULTA_FORZADOS, "push forzados"):  # incluye los PR que vienen de un fork
         for pr in pagina["pullRequests"]["nodes"]:
             eventos = pr["timelineItems"]
-            if eventos["filteredCount"] > len(eventos["nodes"]):
-                raise NoSePudo("el PR #%d tiene más push forzados de los que se leyeron" % pr["number"])
-            sueltos |= {e["beforeCommit"]["oid"] for e in eventos["nodes"] if e["beforeCommit"]}
+            nodos = eventos["nodes"]
+            if eventos["filteredCount"] > len(nodos):  # más de 100: se leen con su propio cursor
+                paginas = gh_graphql(repo, CONSULTA_UN_PR % pr["number"], "push forzados del PR #%d" % pr["number"])
+                nodos = [e for p in paginas for e in p["pullRequest"]["timelineItems"]["nodes"]]
+                if len(nodos) < eventos["filteredCount"]:
+                    raise NoSePudo("no se leyeron todos los push forzados del PR #%d" % pr["number"])
+            sueltos |= {e["beforeCommit"]["oid"] for e in nodos if e["beforeCommit"]}
     return sorted(s for s in sueltos if s.strip("0"))
 
 
@@ -511,16 +539,12 @@ def revisar_secretos(tmp, piezas, informe):
         # gitleaks salta archivos por su nombre (package-lock.json, *.svg) y por sus primeros bytes
         # (.rtf, .eps), y no entiende UTF-16. Se lee también como UTF-8, con otro nombre, una línea
         # en blanco delante y en trozos que se solapan.
-        texto = a_texto(p.datos, p.tipo)
-        datos = p.datos if texto is None else texto.encode("utf-8", "replace")
-        linea = 1
-        for i in range(0, max(1, len(datos) - SOLAPE), VENTANA - SOLAPE):
-            Path(neutros, "%d.txt" % i).write_bytes(b"\n" + datos[i : i + VENTANA])
-            inicios[n, i] = linea
-            linea += datos.count(b"\n", i, i + VENTANA - SOLAPE)
-        if datos != p.datos:  # por si la codificación no era la que parecía
-            Path(neutros, "crudo.txt").write_bytes(b"\n" + p.datos)
-            inicios[n, "crudo"] = 1
+        for k, lectura in enumerate([t.encode("utf-8", "replace") for t in lecturas(p.datos, p.tipo)] or [p.datos]):
+            linea = 1
+            for i in range(0, max(1, len(lectura) - SOLAPE), VENTANA - SOLAPE):
+                Path(neutros, "%d-%d.txt" % (k, i)).write_bytes(b"\n" + lectura[i : i + VENTANA])
+                inicios["%d/%d-%d.txt" % (n, k, i)] = linea
+                linea += lectura.count(b"\n", i, i + VENTANA - SOLAPE)
     # Un secreto inventado: si gitleaks no lo ve, no está revisando nada.
     cebo = "gh" + "p_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
     os.makedirs(os.path.join(volcado, "cebo"))
@@ -549,16 +573,25 @@ def revisar_secretos(tmp, piezas, informe):
         n, linea = int(partes[0]), f["StartLine"]
         dentro = ""
         if partes[1] == "t":
-            trozo = partes[2][:-4]
-            linea += inicios[n, trozo if trozo == "crudo" else int(trozo)] - 2
+            linea += inicios["%d/%s" % (n, partes[2])] - 2
         elif "!" in f["File"]:
             dentro = " (dentro: %s)" % f["File"].split("!", 1)[1]
-        lugares = ["%s%s, línea %d" % (l, dentro, linea) for l in piezas[n].lugares]
+        columna = "" if dentro else columna_de(piezas[n], linea, f["Secret"])
+        lugares = ["%s%s, línea %d%s" % (l, dentro, linea, columna) for l in piezas[n].lugares]
         # El mismo secreto en varias versiones del archivo = un solo hallazgo.
         informe.agregar(BLOQUEA, "secreto", f["RuleID"], lugares, "\0".join((f["RuleID"], f["Match"], f["Secret"])))
         informe.secretos.add(f["Secret"])
     if not visto:
         raise NoSePudo("gitleaks no detectó el secreto de prueba: no está revisando")
+
+
+def columna_de(pieza, linea, secreto):
+    """Para distinguir dos secretos de una misma línea. Nada si el secreto venía codificado."""
+    for texto in lecturas(pieza.datos, pieza.tipo):
+        columna = "".join(texto.split("\n")[linea - 1 : linea]).find(secreto.split("\n")[0])
+        if columna >= 0:
+            return ", columna %d" % (columna + 1)
+    return ""
 
 
 def ruc_valido(n):
@@ -567,31 +600,36 @@ def ruc_valido(n):
 
 
 def privados_en(texto, tipo):
-    """(clase, valor que se muestra, valor que lo identifica) de cada dato personal o interno."""
+    """(clase, valor que se muestra, valor que lo identifica, posición) de cada dato personal o interno."""
     for m in CORREO.finditer(texto):
         if CORREO_NEUTRO.match(m.group()):
             continue
-        # Lo que va pegado delante, sin pasar de un espacio o una comilla.
-        antes = re.search(r"[^\s\"'<>`]*\Z", texto[max(0, m.start() - 300) : m.start()]).group()
+        # Lo que va pegado delante, sin pasar de un espacio ni de una comilla que abre.
+        pegado = re.search(r"\S*\Z", texto[max(0, m.start() - 600) : m.start()]).group()
+        antes = re.search(r"[^\"'<>`]*\Z", pegado).group()
+        if URL_CON_CLAVE.search(pegado) or re.search(r"\w[\"'`<]\Z", pegado):
+            antes = pegado
         if CLAVE_DE_URL.search(antes):
             continue
         if re.search(r"[:/\\]|[^,;=(\[{|&*]\Z", antes) and not antes.lower().endswith("mailto:"):
             # «usuario:clave@host» también tiene forma de correo: se avisa sin enseñarlo.
-            yield "correo o clave", "…@" + m.group().rpartition("@")[2].lower(), m.group()
+            yield "correo o clave", "…@" + m.group().rpartition("@")[2].lower(), m.group(), m.start()
         else:
-            yield "correo", m.group().lower(), m.group().lower()
+            yield "correo", m.group().lower(), m.group().lower(), m.start()
+    for m in POSIBLE_CLAVE.finditer(texto):
+        yield "posible clave en una URL", "%s…@%s" % m.groups(), m.group(), m.start()
     for m in RUTA_PERSONAL.finditer(texto):
         if m.group(1).lower().rstrip(".") not in USUARIOS_NEUTROS:
-            yield "ruta personal", m.group().rstrip("."), m.group().rstrip(".")
+            yield "ruta personal", m.group().rstrip("."), m.group().rstrip("."), m.start()
     for m in RUC.finditer(texto):
         if ruc_valido(m.group()):
-            yield "RUC", m.group(), m.group()
+            yield "RUC", m.group(), m.group(), m.start()
     if tipo != "log":  # los logs están llenos de IP y hosts de la máquina de GitHub
         for m in IP_PRIVADA.finditer(texto):
             if all(int(o) < 256 for o in m.group().split(".")):
-                yield "IP interna", m.group(), m.group()
+                yield "IP interna", m.group(), m.group(), m.start()
         for m in HOST_INTERNO.finditer(texto):
-            yield "host interno", m.group().lower(), m.group().lower()
+            yield "host interno", m.group().lower(), m.group().lower(), m.start()
 
 
 def patron_de_terminos(terminos):
@@ -604,7 +642,7 @@ def revisar_archivos_y_privados(piezas, terminos, informe):
     for p in piezas:
         if p.tipo == "rutas":  # ya se miran con cada archivo
             continue
-        texto = a_texto(p.datos, p.tipo)
+        textos = lecturas(p.datos, p.tipo)
         if p.tipo == "archivo":
             # Una decisión vale para esta versión: si el contenido cambia, se vuelve a decidir.
             version = hashlib.sha256(p.datos).hexdigest()
@@ -612,20 +650,36 @@ def revisar_archivos_y_privados(piezas, terminos, informe):
                 base = os.path.basename(ruta)
                 if ARCHIVOS_PELIGROSOS.match(base) and not ARCHIVOS_DE_EJEMPLO.match(base):
                     informe.agregar(BLOQUEA, "archivo que no debe publicarse", ruta, [lugar], ruta + version)
-                elif texto is None or base.rpartition(".")[2].lower() in OPACOS:
+                elif not textos or base.rpartition(".")[2].lower() in OPACOS:
                     informe.agregar(DECIDE, "archivo que hay que mirar a mano", ruta, [lugar], version)
-            if VOLCADO.search((texto or "")[:4096]):
+            if any(VOLCADO.search(t[:4096]) for t in textos):
                 informe.agregar(BLOQUEA, "volcado de base de datos", p.nombres[0], p.lugares, version)
             if p.datos.startswith(b"version https://git-lfs.github.com/spec/"):
                 informe.agregar(DECIDE, "archivo en Git LFS (no se leyó)", p.nombres[0], p.lugares, version)
-        nombres = "\n".join(p.nombres) if p.tipo == "archivo" else ""
-        todo = nombres + "\n" + (texto or "")
-        for clase, valor, clave in privados_en(todo, p.tipo):
-            informe.agregar(DECIDE, clase, valor, p.lugares, clave)
-        llano = plano(todo)
-        for termino, patron in patrones:
-            if patron.search(llano):
-                informe.agregar(DECIDE, "término privado", termino, p.lugares, plano(termino))
+        partes = [(t, True) for t in textos]
+        if p.tipo == "archivo":
+            partes.append(("\n".join(p.nombres), False))
+        for texto, con_linea in partes:
+
+            def lugares(posicion, con_columna=False):
+                if not con_linea:
+                    return p.lugares
+                donde = ", línea %d" % (texto.count("\n", 0, posicion) + 1)
+                if con_columna:
+                    donde += ", columna %d" % (posicion - texto.rfind("\n", 0, posicion))
+                return [l + donde for l in p.lugares]
+
+            vistos = set()
+            for clase, valor, clave, posicion in privados_en(texto, p.tipo):
+                if (clase, clave) not in vistos:  # basta el primero de cada pieza
+                    vistos.add((clase, clave))
+                    informe.agregar(DECIDE, clase, valor, lugares(posicion, "clave" in clase), clave)
+            llano = plano(texto)
+            for termino, patron in patrones:
+                m = patron.search(llano)
+                if m:
+                    linea = ", línea %d" % (llano.count("\n", 0, m.start()) + 1) if con_linea else ""
+                    informe.agregar(DECIDE, "término privado", termino, [l + linea for l in p.lugares], plano(termino))
 
 
 # --- Decisiones y salida ------------------------------------------------------
@@ -663,7 +717,8 @@ def decidido(ident, h, decisiones):
 
 
 def imprimir(informe, decisiones, ruta_decisiones, alcance, todo):
-    secretos = sorted((s for s in informe.secretos if len(s) > 3), key=len, reverse=True)
+    # Una palabra común («postgres») también sale en rutas que no enseñan nada.
+    secretos = sorted((s for s in informe.secretos if len(s) > 5 and not re.fullmatch(r"[a-z]+|[A-Z]+|[A-Z][a-z]+", s)), key=len, reverse=True)
 
     def limpio(texto):
         """Los nombres vienen del repo: sin secretos ni caracteres de control que alteren la terminal."""
@@ -683,11 +738,11 @@ def imprimir(informe, decisiones, ruta_decisiones, alcance, todo):
             continue
         print("## %s (%d)" % (titulo, len(grupo)))
         for clase, valor, ident in grupo:
-            lugares = sorted(pendientes[ident]["lugares"], key=lambda l: "(actual)" not in l)
+            lugares = sorted(pendientes[ident]["lugares"], key=lambda l: ("(actual)" not in l, l))
             tope = len(lugares) if todo else 3
             resto = " y %d más" % (len(lugares) - tope) if len(lugares) > tope else ""
             donde = " — " + "; ".join(lugares[:tope]) + resto if lugares else ""
-            print(limpio("- %s [%s] %s%s" % (ident, clase, valor, donde)))
+            print("- %s [%s] %s" % (ident, clase, limpio(valor + donde)))
         print()
     if informe.avisos:
         print("## Avisos (no bloquean)")
@@ -789,11 +844,20 @@ def main():
         nombre = args.repo.replace("/", "--") if args.repo else os.path.basename(os.path.realpath(args.local))
         args.decisiones = str(CONFIG / (nombre + ".decisiones"))
 
-    for nombre in ("SIGTERM", "SIGHUP"):  # para que el finally borre la copia, también al cerrar la terminal
-        if hasattr(signal, nombre):
-            signal.signal(getattr(signal, nombre), lambda *_: sys.exit(2))
+    señales = [getattr(signal, s) for s in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, s)]
+
+    def ignorar():
+        for s in señales:
+            signal.signal(s, signal.SIG_IGN)
+
+    def cortar(*_):  # una segunda señal, normal al cerrar la terminal, cortaría el borrado de la copia
+        ignorar()
+        sys.exit(2)
+
+    for s in señales:
+        signal.signal(s, cortar)
     informe, alcance, decisiones = Informe(), "nada completo", {}
-    tmp = tempfile.mkdtemp(prefix="publicar-repo-")
+    tmp = tempfile.mkdtemp(prefix="publicar-repo-")  # solo puede leerla el usuario
     try:
         for programa in ["git", "gitleaks"] + ([] if args.local else ["gh"]):
             if not shutil.which(programa):
@@ -803,6 +867,7 @@ def main():
     except NoSePudo as e:
         informe.fallos.append(str(e))
     finally:
+        ignorar()
         shutil.rmtree(tmp, ignore_errors=True)
     return imprimir(informe, decisiones, args.decisiones, alcance, args.todo)
 

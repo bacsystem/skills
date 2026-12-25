@@ -5,6 +5,10 @@
 set -euo pipefail
 cd "${1:-$(dirname "$0")/../..}"
 
+# auto-tag.yml crea el tag con solo leer «## [X.Y.Z]»: un encabezado sin fecha también cuenta.
+sin_fecha="$(grep -E '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | grep -vE '^## \[[0-9.]+\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$' || true)"
+[ -z "$sin_fecha" ] || { echo "FALLA: en CHANGELOG.md falta « - AAAA-MM-DD» en: $sin_fecha"; exit 1; }
+
 changelog="$(sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - ([0-9-]+).*/\1 \2/p' CHANGELOG.md)"
 # La versión del texto y la del enlace tienen que ser la misma. Sin enlace, solo la
 # 0.1.0, que no tiene tag.

@@ -45,8 +45,12 @@ description = "Clave dentro de una URL de conexion"
 regex = '''[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"'<>]*:([^\s@/"'<>]{3,})@[\w.\[-]'''
 secretGroup = 1
 [[rules.allowlists]]
+# gitleaks une estas expresiones en una: un (?i) suelto alcanzaría a las siguientes.
 regexTarget = "secret"
-regexes = ['''(?i)^(\$.*|\{.*|%.*|\*+|x+|\.+|pass|password|passwd|pwd|secret|clave|contrase.a|changeme|token)$''']
+regexes = [
+  '''^(?i:\*+|x+|\.+|pass|password|passwd|pwd|secret|clave|contrase.a|changeme|token)$''',
+  '''^(\$\{[^}]+\}|\$[A-Z_][A-Z0-9_]*|\$\([^)]+\)|\{+[^{}]+\}+|%[sdv]|%\([^)]+\)s|%[A-Z_]+%)$''',
+]
 """
 
 ARCHIVOS_PELIGROSOS = re.compile(
@@ -184,7 +188,7 @@ def rutas_por_blob(copia):
         if estado == "D":
             continue
         if modo == "160000":
-            submodulos.add(ruta)
+            submodulos.add((ruta, blob))
         else:
             rutas.setdefault(blob, {})[ruta] = commit
     return rutas, submodulos
@@ -214,8 +218,8 @@ def piezas_de_git(copia, actual, informe, prefijo=""):
         arbol = exigir(["git", "-C", copia, "ls-tree", "-r", "-z", actual], "git ls-tree").split(b"\0")
         vigentes = {tuple(e.split(b"\t", 1)) for e in arbol if e}
         vigentes = {(meta.split()[2].decode(), ruta.decode("utf-8", "replace")) for meta, ruta in vigentes}
-    for ruta in sorted(submodulos):
-        informe.agregar(DECIDE, "submódulo (su contenido no se revisó)", prefijo + ruta, [])
+    for ruta, apunta in sorted(submodulos):
+        informe.agregar(DECIDE, "submódulo (su contenido no se revisó)", prefijo + ruta, ["commit " + apunta[:8]], prefijo + ruta + apunta)
     for sha, tipo, datos in leer_objetos(copia):
         if tipo == "blob":
             donde = rutas.get(sha, {})
@@ -304,13 +308,13 @@ def piezas_de_github(repo, meta, informe, max_corridas):
     for r in gh_json(base + "/releases?per_page=100", True):
         yield pieza("release " + r["tag_name"], texto_de(r, "name", "body"))
         for a in r.get("assets", []):
-            informe.agregar(DECIDE, "archivo adjunto a un release (no se leyó)", "%s: %s" % (r["tag_name"], a["name"]), [])
+            informe.agregar(DECIDE, "archivo adjunto a un release (no se leyó)", "%s: %s" % (r["tag_name"], a["name"]), [], "%s %s" % (a["id"], a["updated_at"]))
     if meta.get("has_discussions"):
         for p in piezas_de_debates(repo):
             yield p
     for a in gh_json(base + "/actions/artifacts?per_page=100", True):
         if not a.get("expired"):
-            informe.agregar(DECIDE, "artefacto de CI (no se leyó)", a["name"], ["id %s" % a["id"]])
+            informe.agregar(DECIDE, "artefacto de CI (no se leyó)", a["name"], ["id %s" % a["id"]], str(a["id"]))
     for p in piezas_de_logs(base, informe, max_corridas):
         yield p
 
@@ -324,25 +328,29 @@ def piezas_de_logs(base, informe, maximo):
         informe.agregar(DECIDE, "logs de CI sin leer", "%d corridas más antiguas (sube --max-corridas)" % (len(corridas) - maximo), [])
     corridas = corridas[:maximo]
 
-    def bajar(c):
-        r = correr(["gh", "api", "%s/actions/runs/%d/logs" % (base, c["id"])])
+    # Cada reintento de una corrida guarda sus propios logs, y todos se publican.
+    intentos = [(c["id"], n) for c in corridas for n in range(1, c["run_attempt"] + 1)]
+
+    def bajar(intento):
+        corrida = "%d, intento %d" % intento
+        r = correr(["gh", "api", "%s/actions/runs/%d/attempts/%d/logs" % ((base,) + intento)])
         if r.returncode != 0:
             if b"HTTP 410" in r.stderr:  # caducado: ya no existe
                 return []
-            return "logs de la corrida %d: %s" % (c["id"], ultimo_error(r))
+            return "logs de la corrida %s: %s" % (corrida, ultimo_error(r))
         try:
             with zipfile.ZipFile(io.BytesIO(r.stdout)) as z:
                 return [(n, z.read(n)) for n in z.namelist() if not n.endswith("/")]
         except (zipfile.BadZipFile, RuntimeError, OSError):
-            return "logs de la corrida %d: el zip no se pudo abrir" % c["id"]
+            return "logs de la corrida %s: el zip no se pudo abrir" % corrida
 
     with ThreadPoolExecutor(8) as hilos:
-        for c, archivos in zip(corridas, hilos.map(bajar, corridas)):
+        for intento, archivos in zip(intentos, hilos.map(bajar, intentos)):
             if isinstance(archivos, str):
                 informe.fallos.append(archivos)
                 continue
             for nombre, datos in archivos:
-                yield Pieza(["log de CI, corrida %d, %s" % (c["id"], nombre)], ["log.txt"], datos, "log")
+                yield Pieza(["log de CI, corrida %d, intento %d, %s" % (intento + (nombre,))], ["log.txt"], datos, "log")
 
 
 def avisos_de_github(repo, meta, informe):
@@ -370,7 +378,9 @@ def revisar_secretos(tmp, piezas, informe):
     os.makedirs(vacia)
     Path(config).write_text(GITLEAKS_TOML, encoding="utf-8")
     for n, p in enumerate(piezas):
-        bases = {re.sub(r"[^\w.-]", "_", os.path.basename(r))[-100:] for r in p.nombres}
+        # gitleaks salta por nombre (package-lock.json, *.svg, gitleaks.toml): se lee también con
+        # un nombre neutro. El original hace falta para sus reglas por nombre y para abrir los zip.
+        bases = {re.sub(r"[^\w.-]", "_", os.path.basename(r))[-100:] for r in p.nombres} | {"pieza.txt"}
         carpeta = os.path.join(volcado, str(n))
         os.makedirs(carpeta)
         for base in bases:
@@ -445,16 +455,18 @@ def revisar_archivos_y_privados(piezas, terminos, informe):
     for p in piezas:
         texto = a_texto(p.datos)
         if p.tipo == "archivo":
+            # Una decisión vale para esta versión: si el contenido cambia, se vuelve a decidir.
+            version = hashlib.sha256(p.datos).hexdigest()
             for ruta, lugar in zip(p.nombres, p.lugares):
                 base = os.path.basename(ruta)
                 if ARCHIVOS_PELIGROSOS.match(base) and not ARCHIVOS_DE_EJEMPLO.match(base):
-                    informe.agregar(BLOQUEA, "archivo que no debe publicarse", ruta, [lugar])
+                    informe.agregar(BLOQUEA, "archivo que no debe publicarse", ruta, [lugar], ruta + version)
                 if texto is None or base.rpartition(".")[2].lower() in OPACOS:
                     opacos.setdefault(base.rpartition(".")[2].lower() if "." in base else "sin extensión", {})[ruta] = p.datos
             if VOLCADO.search(p.datos[:4096]):
-                informe.agregar(BLOQUEA, "volcado de base de datos", p.nombres[0], p.lugares)
+                informe.agregar(BLOQUEA, "volcado de base de datos", p.nombres[0], p.lugares, version)
             if p.datos.startswith(b"version https://git-lfs.github.com/spec/"):
-                informe.agregar(DECIDE, "archivo en Git LFS (no se leyó)", p.nombres[0], p.lugares)
+                informe.agregar(DECIDE, "archivo en Git LFS (no se leyó)", p.nombres[0], p.lugares, version)
         nombres = "\n".join(p.nombres) if p.tipo == "archivo" else ""
         todo = nombres + "\n" + (texto or "")
         for clase, valor in privados_en(todo, p.tipo):

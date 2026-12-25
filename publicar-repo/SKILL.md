@@ -40,6 +40,7 @@ c6b7807e44 RUC público de SUNAT, sale como ejemplo
 9f0a11b2c3 falso positivo: clave de ejemplo de la documentación
 ```
 
+- La decisión sobre un archivo vale para ese contenido: si cambia, se vuelve a preguntar.
 - Sin razón, no cuenta. Lo que bloquea solo se descarta con `falso positivo: <por qué>`, y antes hay que abrir el lugar y comprobarlo.
 - La decisión es del usuario. No escribas una línea que no haya aprobado, ni apruebes varias juntas porque «parecen iguales».
 - Al enseñar un secreto, di la regla y el lugar, nunca el valor.
@@ -56,7 +57,7 @@ Si el repo **ya es público**, un secreto encontrado está comprometido aunque s
 ## Límites
 
 - No lee imágenes, PDF ni documentos de Office: los lista para abrirlos a mano. `gitleaks` sí abre los `.zip` y similares.
-- `gitleaks` salta archivos de dependencias como `package-lock.json`. Si el proyecto usa un registro privado, revísalos a mano.
+- `gitleaks` salta carpetas y archivos por su nombre; el script los lee también con un nombre neutro. Dentro de un `.zip` eso no se puede evitar.
 - No ve el historial de ediciones de issues y comentarios, que también es público, ni las imágenes pegadas en ellos.
 - No busca nombres de personas, teléfonos ni DNI por su cuenta: agrégalos a la lista de términos.
 - Un secreto sin forma reconocible (una contraseña corta en una frase) puede escaparse. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».

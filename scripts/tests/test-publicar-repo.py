@@ -222,6 +222,35 @@ def clave_en_url(c):
     c.sin(clave, "[correo]", "b.yml")
 
 
+def claves_que_parecen_variables(c):
+    for clave in ("%40Zk9qLm2", "$Zk9qLm2w", "{Zk9qLm2w", "$ABCdef9x"):
+        c.commit({"a.yml": "db: postgres://app:%s@localhost/x\n" % clave})
+        c.espera(1, "[secreto] clave-en-url", "a.yml (actual)")
+        c.sin(clave)
+    c.git("checkout", "-q", "--orphan", "nueva")
+    c.commit({"a.yml": "".join("db: postgres://app:%s@localhost/x\n" % v for v in ("${CLAVE}", "$CLAVE", "$(cat x)", "{{clave}}", "%s", "%(clave)s", "%CLAVE%", "password"))})
+    c.git("branch", "-q", "-D", "main")
+    c.espera(0)
+
+
+def nombres_que_gitleaks_salta(c):
+    for nombre in ("logo.svg", "gitleaks.toml", "package-lock.json", "go.sum", "foto.png"):
+        c.commit({nombre: "token = %s\n" % token()})
+        c.espera(1, "%s (actual), línea 1" % nombre)
+
+
+def decision_por_contenido(c):
+    """Un «falso positivo» sobre un archivo no cubre lo que venga después en la misma ruta."""
+    lfs = "version https://git-lfs.github.com/spec/v1\noid sha256:%d\nsize 1\n"
+    volcado = "-- MySQL dump %d\n"
+    c.commit({".env": "A=1", "g.bin": lfs % 1, "d.txt": volcado % 1})
+    c.espera(1, "2 bloquean, 1 por decidir")
+    c.decisiones.write_text("".join("%s falso positivo: vacío\n" % i for i in c.ids()))
+    c.espera(0)
+    c.commit({".env": "A=2", "g.bin": lfs % 2, "d.txt": volcado % 2})
+    c.espera(1, "2 bloquean, 1 por decidir")
+
+
 def el_repo_no_puede_callar(c):
     t = token()
     c.commit({
@@ -418,30 +447,46 @@ def github_debates(c):
 
 def github_logs(c):
     def corridas(*filas):
-        return {"total_count": len(filas), "workflow_runs": [dict(id=i, status=s) for i, s in filas]}
+        return {"total_count": len(filas), "workflow_runs": [dict(id=i, status=s, run_attempt=1) for i, s in filas]}
     logs = c.zip(uno="clave %s\nip %s\n" % (token(), IP))
-    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__logs=logs)
-    c.espera(1, "log de CI, corrida 1, uno.txt", "1 logs de CI", args=("o/r",))
+    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__attempts__1__logs=logs)
+    c.espera(1, "log de CI, corrida 1, intento 1, uno.txt", "1 logs de CI", args=("o/r",))
     c.sin(IP)
-    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__logs={"error": 410})
+    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__attempts__1__logs={"error": 410})
     c.espera(0, args=("o/r",))
-    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__logs={"error": 500})
+    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__attempts__1__logs={"error": 500})
     c.espera(2, "logs de la corrida 1", args=("o/r",))
-    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__logs=[])
+    c.github(actions__runs=corridas((1, "completed")), actions__runs__1__attempts__1__logs=[])
     c.espera(2, "zip no se pudo abrir", args=("o/r",))
     c.github(actions__runs=corridas((1, "in_progress")))
     c.espera(2, "sin terminar", args=("o/r",))
-    c.github(actions__runs=corridas((2, "completed"), (1, "completed")), actions__runs__2__logs={"error": 410})
+    c.github(actions__runs=corridas((2, "completed"), (1, "completed")), actions__runs__2__attempts__1__logs={"error": 410})
     c.espera(1, "logs de CI sin leer] 1 corridas", args=("o/r", "--max-corridas", "1"))
+
+
+def github_reintentos(c):
+    """El secreto del primer intento sigue público aunque el último esté limpio."""
+    c.github(
+        actions__runs={"workflow_runs": [{"id": 1, "status": "completed", "run_attempt": 2}]},
+        actions__runs__1__attempts__1__logs=c.zip(uno=token()), actions__runs__1__attempts__2__logs={"error": 410},
+    )
+    c.espera(1, "corrida 1, intento 1", args=("o/r",))
 
 
 def github_adjuntos(c):
     c.github(
-        releases=[{"tag_name": "v1", "name": "", "body": "", "assets": [{"name": "app.zip"}]}],
+        releases=[{"tag_name": "v1", "name": "", "body": "", "assets": [{"id": 1, "updated_at": "x", "name": "app.zip"}]}],
         actions__artifacts={"artifacts": [{"id": 1, "name": "informe", "expired": False}, {"id": 2, "name": "viejo", "expired": True}]},
     )
     c.espera(1, "v1: app.zip", "artefacto de CI (no se leyó)] informe", args=("o/r",))
     c.sin("viejo")
+    c.decisiones.write_text("".join("%s visto\n" % i for i in c.ids()))
+    c.espera(0, args=("o/r",))
+    c.github(
+        releases=[{"tag_name": "v1", "name": "", "body": "", "assets": [{"id": 1, "updated_at": "y", "name": "app.zip"}]}],
+        actions__artifacts={"artifacts": [{"id": 3, "name": "informe", "expired": False}]},
+    )
+    c.espera(1, "2 por decidir", args=("o/r",))
 
 
 def github_refs_de_pr(c):

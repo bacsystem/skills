@@ -64,7 +64,7 @@ Si el repo **ya es público**, un secreto encontrado está comprometido aunque s
 - Con Ctrl-C o al cerrar la terminal, la copia temporal se borra. Con `kill -9` o si se apaga el equipo puede quedar en la carpeta temporal (`publicar-repo-*`), con los secretos en claro: bórrala.
 - No ve el historial de ediciones de issues y comentarios, que también es público, ni las imágenes pegadas en ellos.
 - No busca nombres de personas, teléfonos ni DNI por su cuenta: agrégalos a la lista de términos.
-- Una contraseña se busca dentro de una URL y en un campo con nombre (`password`, `pwd`, `clave`, `secret`…). Puede escaparse si está en una frase, si tiene menos de 5 caracteres, si es solo letras o si el campo se llama de otra forma. `gitleaks` descarta por su cuenta lo que empieza por «true» o contiene «false»; las claves dentro de una URL se buscan aparte y no les afecta. Una `variable=clave@host` se muestra como un correo, porque tiene la misma forma. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».
+- Una contraseña se busca dentro de una URL y en un campo con nombre (`password`, `pwd`, `clave`, `secret`…), con el valor justo después del nombre en los formatos corrientes: `.env`, YAML, JSON, XML, SQL, Compose, Kubernetes, Terraform o código. Puede escaparse si está en una frase, si tiene menos de 5 caracteres, si es solo letras o si el campo se llama de otra forma. `gitleaks` descarta por su cuenta lo que empieza por «true» o contiene «false»; las claves dentro de una URL se buscan aparte y no les afecta. Una `variable=clave@host` se muestra como un correo, porque tiene la misma forma. APTO quiere decir «no se encontró nada pendiente», no «no hay nada».
 
 ## Errores comunes
 

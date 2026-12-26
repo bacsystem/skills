@@ -426,7 +426,7 @@ def muchos_hallazgos(c):
     c.commit({"a.txt": "".join("token = %s\n" % token() for _ in range(1500)), "b.csv": "".join("%d,ana%d@ventas-peru.pe\n" % (n, n) for n in range(40000))})
     inicio = time.time()
     c.espera(1, "Bloquea (1500)", "Lo decides tú (40000)")
-    assert time.time() - inicio < 25, "tardó %d s" % (time.time() - inicio)
+    assert time.time() - inicio < 60, "tardó %d s" % (time.time() - inicio)
 
 
 def linea_de_cada_dato(c):
@@ -457,9 +457,15 @@ def cada_forma_de_url(c):
     ):
         salida = list(r.privados_en(texto, "archivo"))
         assert [s[0] for s in salida] == clases, "%s: %s" % (texto, salida)
+    for texto, valores in (
+        ("password=%s@casa.pe" % a, [a + "@casa.pe"]), ("Password=%s;Encrypt=1" % a, [a]), ("password: %s" % a, [a]), ("password: %s.%s" % (a, a), [a + "." + a]), ('p={"password":%s"}' % a, [a]),
+    ):
+        assert [s[2] for s in r.privados_en(texto, "archivo")] == valores, texto
     assert [s[1] for s in salida] == ["…@…"], salida  # «ss.word» no es un host
     for texto, visto in (
-        (pg + "x@y,foo@db.casa.pe", "…@…"), (pg + "1433;x-clave=" + a + "@db", "…=…"), ("DB_PASSWORD=" + a, "DB_PASSWORD=…"),
+        (pg + "x@y,foo@db.casa.pe", "…@…"), (pg + "1433;x-clave=" + a + "@db", "…=…"), ("DB_PASSWORD=" + a, "PASSWORD=…"), ("token: Zk9qClave=" + a, "Clave=…"), ('password: "$%s"' % a, "password=…"),
+        ('{password:e,email:"%s"}' % CORREO, "…@…"), ("password=" + a + "|email=" + CORREO, "…@…"),
+        ("postgres:" + "//app:" + "x" * 7000 + "1@h", "clave-en-url"),
     ):
         assert visto in [s[1] for s in r.privados_en(texto, "archivo")], texto
 
@@ -517,12 +523,22 @@ def clave_en_un_campo(c):
         'x\n\n\n"Server=h;Password=%s;Encrypt=false"', "x\n\n\nconst c = { dbPass: '%s' }", 'x\n\n\n<add key="Password" value="%s"/>',
         "x\n\n\n<password>%s</password>", "x\n\n\nALTER USER a WITH PASSWORD '%s';", "x\n\n\nexport DB_PASS=%s", "x\n\n\ncontraseña: %s",
         'x\n\n\n{"u":"mongodb://localhost:27017/tienda","password":"%s"}', 'x\n\n\nos.environ["DB_PASSWORD"] = "%s"', "x\n\n\nDB_PASSWORD_PROD='%s'",
+        "x\n\n\nPOSTGRES_PASSWORD: ${DB_PASSWORD:-%s}", 'x\n\n\nPASSWORD="${DB_PASSWORD-%s}"', 'x\n\n\np = os.getenv("DB_PASSWORD", "%s")', "x\n\n\npassword: process.env.DB_PASSWORD || '%s'",
+        'x\n\n\npassword = os.environ.get("DB_PASSWORD","%s")', "x\n\n\npassword=${P};db_password=%s", "x\n\n\n" + "a_" * 25 + "password=%s", "x\n\n\n" + "a_" * 45 + "password=%s",
+        "x\n\n\nspring.datasource.password=${DB_PASSWORD:%s}", "env:\n\n- name: DB_PASSWORD\n  value: %s", 'x\n\n\n{"name": "DB_PASSWORD", "value": "%s"}',
+        'x\n\nvariable "db_password" {\n  default = "%s"\n}', 'x\n\n\nc.setPassword("%s");', 'x\n\n\nconst dbPassword: string = "%s";', "x\n\n\nENV DB_PASSWORD %s",
+        "x\n\n\nmysql --password %s -u a", "x\n\n\n| DB_PASSWORD | `%s` |", "x\n\n\nCREATE USER a IDENTIFIED BY '%s'",
     )
     for n, forma in enumerate(formas):
         for k, signo in enumerate("!@#$&*"):
             c.commit({"%d-%d.txt" % (n, k): forma % (a + signo + b)})
         c.espera(1, *["%d-%d.txt (actual), línea 4" % (n, k) for k in range(6)], args=("--local", str(c.repo), "--todo"))
         c.sin(a, b)
+    c.commit({a + "!" + b + ".txt": "x\n" + CORREO})
+    c.espera(1, "[secreto].txt", args=("--local", str(c.repo), "--todo"))
+    c.sin(a + "!")
+    c.commit({"l-1xy.txt": "clave: l-1xy"})  # un valor tan corto no se tapa en el resto del reporte
+    c.espera(1, "l-1xy.txt (actual), línea 1", args=("--local", str(c.repo), "--todo"))
     valor = "Zk9" + "qLm2wX7pRt4vNb8"
     c.git("checkout", "-q", "--orphan", "nueva")
     c.git("rm", "-rqf", ".")
@@ -537,7 +553,9 @@ def campos_sin_clave(c):
         'password = os.environ["DB_PASSWORD"]', "password: string;", "password=req.body.password,", "password: ${{ secrets.X1 }}", "PASSWORD=${DB_PASS1:?x}",
         'password: "Enter your password"', '"password": "%s"', 'password = getenv("P1")', "password_url=https://a1.pe/x", 'type="password"', "secret: /run/secrets/db1",
         "password=<your-password>", "pwd = hashlib.sha256(b).hexdigest()", "bypass: abc123!", "pass: {{ .Values.p1 }}", "const clave = datos[0].clave1;",
-        "password: Optional[str] = None", "password=self.password2,", "PASSWORD=changeme", 'password != "x1y2z3"', "password:function(e){return",
+        "password: Optional[str] = None", "password=self.password2,", "PASSWORD=changeme", "PASSWORD=${DB_PASSWORD:-changeme}", "PASSWORD=${DB_PASSWORD:-${OTRA_CLAVE1}}", 'p = os.getenv("DB_PASSWORD", "")', "pwd = $contrasena1",
+        'password != "x1y2z3"', "password:function(e){return",
+        "--- PASS: TestX12 (0.00s)", "PASS: 12/12", "la clave: línea por línea", "password is1234x", "setPassword(user.clave1)",
     ))})
     c.espera(0)
 

@@ -88,19 +88,41 @@ PUERTO_CERRADO = re.compile(r"""\d{1,5}(?:/\d*)?(?:\\*["'][,}\]);]|</)""")  # «
 URL_CON_CLAVE = re.compile(r"""([A-Za-z0-9+.-]):(?:\\*/){2}[^\s:/@"'<>]*:(?!\d{1,5}(?:["'][,}\]);]|</))(\S*)\Z""")
 # Una contraseña en un campo con nombre. La regla genérica de gitleaks no acepta casi ningún signo.
 CAMPO = (
-    r"(?P<campo%d>[\w.-]{0,40}?(?:(?i:password|passwd|passphrase|pwd|contrase[ñn]a|clave|secret)|(?<![A-Za-z])(?i:pass)|(?<=[a-z])Pass)"
+    r"(?P<campo>[\w.-]{0,40}?(?P<palabra>(?i:password|passwd|passphrase|pwd|contrase[ñn]a|clave|secret|identified[ ]by)|(?<![A-Za-z])(?i:pass)|(?<=[a-z])Pass)"
     r"(?![_-]?(?i:url|uri|file|path|hash|field|name|id|min|max|len|policy|reset|ref|type)(?![a-z]))(?:[_-][\w-]{1,20})?)"
 )
+
+
+def entre_comillas(n):
+    return r"""[A-Za-z]{0,2}(?P<c%d>\\*["'`])(?P<v%d>(?:(?!(?P=c%d))\S){5,200})(?P=c%d)""" % (n, n, n, n)
+
+
+def sin_comillas(n):
+    return r"""(?P<s%d>[^\s"'`]\S{4,200})""" % n
+
+
 CONTRASENA = re.compile(
-    r"(?<![\w.])(?:"
-    + CAMPO % 1 + r"""(?:\\*["'`])?\]?[ \t]*(?::=|=>|[:=])[ \t]*(?:[A-Za-z]{0,2}(?P<q>\\*["'`])(?P<v1>(?:(?!(?P=q))\S){5,200})(?P=q)|(?P<v2>[^\s"'`]\S{4,200}))"""
-    + "|" + CAMPO % 2 + r"""["'][ \t]+value=(?P<q2>["'])(?P<v3>[^\s"']{5,200})(?P=q2)"""
-    + "|" + CAMPO % 3 + r""">(?P<v4>[^\s<]{5,200})</"""
-    + r"""|(?P<campo4>(?i:password|identified[ ]by))[ \t]+'(?P<v5>[^\s']{5,200})')"""
+    CAMPO
+    + "(?:"
+    + "|".join((
+        r"[ \t]*:[ \t]*[\w<>\[\]|?. ]{1,30}=[ \t]*" + entre_comillas(1),  # const dbPassword: string = "…"
+        r"""(?:\\*["'`])?\]?[ \t]*(?::=|=>|[:=])[ \t]*(?:""" + entre_comillas(2) + "|" + sin_comillas(2) + ")",
+        r"""["'][ \t]+value=""" + entre_comillas(3),  # <add key="Password" value="…"/>
+        r">(?P<v4>[^\s<]{5,200})</",
+        r"""\\*["']?,?\s+\\*["']?value\\*["']?[ \t]*:[ \t]*(?:""" + entre_comillas(7) + "|" + sin_comillas(7) + ")",  # Kubernetes; antes que el siguiente, que tomaría «value» por el valor
+        # El valor por defecto: getenv("DB_PASSWORD", "…"), process.env.DB_PASSWORD || "…"
+        r"""\\*["'`]?[\])]*[ \t]*(?:,|\|\||\?\?|\?:|\bor\b)[ \t]*""" + entre_comillas(5),
+        r"(?<=[dDyY])[ \t]+(?P<c6>')(?P<v6>[^\s']{5,200})'",  # SQL: PASSWORD '…', IDENTIFIED BY '…'
+        r"""["'][ \t]*\{[^{}]{0,300}?\bdefault[ \t]*=[ \t]*""" + entre_comillas(8),  # Terraform
+        r"\([ \t]*" + entre_comillas(9) + r"[ \t]*\)",  # setPassword("…")
+        r"[`*]*[ \t]*\|[ \t]*`?(?P<v10>[^\s|`]{5,200})`?[ \t]*\|",  # tabla de Markdown
+        r"[ \t]+" + sin_comillas(11),  # ENV DB_PASSWORD …, --password …
+    ))
+    + ")"
 )
 PISTA = re.compile("[Pp](?:[Aa][Ss][Ss]|[Ww][Dd])|[Cc](?:[Oo][Nn][Tt][Rr][Aa][Ss][Ee]|[Ll][Aa][Vv][Ee])|[Ss][Ee][Cc][Rr][Ee][Tt]|[Ii][Dd][Ee][Nn][Tt][Ii][Ff][Ii][Ee][Dd] ")
 SIN_CLAVE = re.compile(
-    VARIABLE + r"""|\$\w+|\$[({].*|<[\w .:-]+>|\{\{.*|[*x.•-]+|[A-Za-z_./: -]+|[a-z][a-z+]*://.*|[/~.][\w./-]*""", re.I | re.S
+    VARIABLE + r"""|\$\w+|\$\(.*|\$\{.*|<[\w .:-]+>|\{\{.*|[*x.•-]+|(?:[^\W\d]|[./: -])+|[a-z][a-z+]*://.*|[/~.][\w./-]*""", re.I | re.S
 )
 # Una llamada, un atributo o una variable, no un valor: «os.getenv(», «req.body.password,».
 CODIGO = re.compile(
@@ -709,28 +731,43 @@ def claves_de_url(texto):
 
 
 def contrasenas(texto):
-    """(campo, inicio, valor) de cada contraseña escrita en un campo con nombre."""
+    """(palabra, inicio, valor, si iba sin comillas) de cada contraseña escrita en un campo con nombre."""
     visto = 0
     for pista in PISTA.finditer(texto):  # buscar CONTRASENA en todo el texto tarda diez veces más
-        inicio = re.search(r"[\w.-]*\Z", texto[max(visto, pista.start() - 60) : pista.start()]).start() + max(visto, pista.start() - 60)
-        m = pista.start() >= visto and CONTRASENA.match(texto, inicio)
+        if pista.start() < visto:
+            continue
+        desde = max(visto, pista.start() - 40)
+        m = CONTRASENA.match(texto, desde + re.search(r"[\w.-]*\Z", texto[desde : pista.start()]).start())
         if not m:
             continue
-        visto = m.end()
-        campo = m.group("campo1") or m.group("campo2") or m.group("campo3") or m.group("campo4")
-        grupo = next(g for g in ("v1", "v2", "v3", "v4", "v5") if m.group(g))
-        valor = m.group(grupo)
-        if grupo == "v2" and INDICE.match(valor):
+        grupo = next(g for g, v in m.groupdict().items() if v and g[0] in "vs")
+        valor, posicion, suelto = m.group(grupo), m.start(grupo), grupo[0] == "s"
+        visto = posicion  # si no es una clave, dentro puede haber otro campo que sí
+        if m.group("campo").strip("-") == "PASS" and texto[m.end("campo")] == ":":  # «--- PASS: TestX1»
             continue
-        if grupo == "v2":  # sin comillas: hasta el campo siguiente o la comilla que cierra
+        if grupo == "s11" and not m.group("campo").startswith("--") and texto[max(0, m.start() - 4) : m.start()].upper() != "ENV ":
+            continue
+        defecto = re.match(r"\$\{[\w.]+(?::(?!\?)[-=]?|[-=])", valor)  # «${DB_PASSWORD:-…}» lleva la clave dentro
+        if defecto:
+            fin = re.match(r"[^\s\"'`]*", texto[m.end() : m.end() + 200]).group() if suelto else ""
+            valor = re.sub(r"\}[^}]*\Z", "", (valor + fin)[defecto.end() :])
+            posicion += defecto.end()
+            visto = posicion + len(valor)
+        mezcla = re.search("[A-Z]", valor) and re.search("[a-z]", valor) and re.search("[0-9]", valor)
+        if suelto and not defecto:  # hasta el campo siguiente o la comilla que cierra
+            if INDICE.match(valor):
+                continue
             valor = re.split(r"""[;&,](?=[\w ]+=|\Z)|\\*["'`](?=[\s,;)}\]]|\Z)""", valor)[0]
-            mezcla = re.search("[A-Z]", valor) and re.search("[a-z]", valor) and re.search("[0-9]", valor)
             if CODIGO.fullmatch(valor) and not (mezcla and re.fullmatch(r"[\w.]+", valor)):
                 continue
-        if len(valor) >= 5 and not SIN_CLAVE.fullmatch(valor) and not CLAVE_NEUTRA.fullmatch(valor):
-            # Dentro de una URL, lo que parece el nombre del campo puede ser parte de su clave.
-            en_url = "://" in re.search(r"\S*\Z", texto[max(0, m.start() - 600) : m.start()]).group()
-            yield "…" if en_url else campo, m.start(grupo), valor
+        if len(valor) < 5 or CLAVE_NEUTRA.fullmatch(valor):
+            continue
+        if SIN_CLAVE.fullmatch(valor) and not (mezcla and re.fullmatch(r"\$\w+", valor)):
+            continue
+        # Dentro de una URL, lo que parece el nombre del campo puede ser parte de su clave.
+        en_url = "://" in re.search(r"\S*\Z", texto[max(0, m.start() - 600) : m.start()]).group()
+        visto = posicion + len(valor)
+        yield "…" if en_url else m.group("palabra"), posicion, valor, suelto
 
 
 def privados_en(texto, tipo, secretos=None):
@@ -742,9 +779,15 @@ def privados_en(texto, tipo, secretos=None):
             secretos.add(clave)
         if nivel:
             yield "secreto" if nivel == BLOQUEA else "posible clave en una URL", valor, entero, posicion
-    for campo, posicion, valor in contrasenas(texto):
-        explicadas.update(posicion + i for i, c in enumerate(valor) if c == "@")
-        if secretos is not None:
+    tapadas = set()
+    for campo, posicion, valor, suelto in contrasenas(texto):
+        # Sin comillas, tras un separador puede empezar otro dato: ese correo se avisa, pero tapado.
+        suyo = re.match(r"""[^,;|&"'`{}]*""", valor).end() if suelto else len(valor)
+        for i, c in enumerate(valor):
+            if c == "@":
+                (explicadas if i < suyo else tapadas).add(posicion + i)
+        # Tapar «12345» o «abc-d» en todo el reporte lo haría ilegible.
+        if secretos is not None and len(valor) >= 8 and re.search(r"[^\W\d_]", valor) and re.search(r"[\d\W_]", valor):
             secretos.add(valor)
         yield "posible clave en un campo", campo + "=…", valor, posicion
     for m in CORREO.finditer(texto):
@@ -761,10 +804,11 @@ def privados_en(texto, tipo, secretos=None):
         if url or re.search(r"\w[\"'`<>]\Z", pegado) and not re.search(r"</?\w+>\Z", pegado):
             antes = pegado
         raro = re.search(r"[:/\\]|[^,;=(\[{|&*]\Z", antes) and not antes.lower().endswith("mailto:")
-        if raro or detras.startswith("@"):
+        en_campo = m.start() + m.group().index("@") in tapadas
+        if raro or en_campo or detras.startswith("@"):
             # «usuario:clave@host» también tiene forma de correo: se avisa sin enseñarlo. Con otra
             # arroba al lado, el «host» puede ser el final de la clave.
-            host = "…" if "@" in pegado + detras else m.group().rpartition("@")[2].lower()
+            host = "…" if en_campo or "@" in pegado + detras else m.group().rpartition("@")[2].lower()
             yield "correo o clave", "…@" + host, m.group(), m.start()
         else:
             yield "correo", m.group().lower(), m.group().lower(), m.start()

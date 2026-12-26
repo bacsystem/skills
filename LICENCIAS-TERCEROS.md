@@ -1,0 +1,39 @@
+# Licencias de terceros
+
+Este repositorio se publica bajo la licencia [MIT](./LICENSE). Incluye texto adaptado del
+proyecto de esta lista, que conserva su propio aviso.
+
+## affaan-m/ECC
+
+Origen: <https://github.com/affaan-m/ECC>
+
+Partes adaptadas:
+
+- `pr-review/references/code-smells.md`: la lista *Often mis-flagged*.
+- `pr-review/references/production-readiness.md`: varias entradas, entre ellas las de
+  *Security boundaries* desde *An object looked up by id alone*.
+- Parte de las reglas de `git-flow` y de los agentes de `agents/`.
+
+```text
+MIT License
+
+Copyright (c) 2026 Affaan Mustafa
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

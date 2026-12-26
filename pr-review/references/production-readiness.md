@@ -202,10 +202,6 @@ rule that another system enforces:
   Failing open on purpose (a rate limiter whose store is down) needs the
   reason written down and a metric.
 
-The rules from *An object looked up by id alone* on are adapted in part from
-the `security-reviewer` agent and the `agent-security-hardening` skill of
-[affaan-m/ECC](https://github.com/affaan-m/ECC) (MIT License).
-
 ## Agent and CI configuration
 
 A diff to `.claude/`, `.gemini/`, `.agents/` (settings, hooks, agents, MCP servers) or to

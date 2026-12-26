@@ -191,9 +191,6 @@ question to ask: would a senior engineer on this team change it in review?
 - **"Should use another language, library or pattern"** that the repo has not
   adopted: match what the project uses.
 
-Adapted from the *Common False Positives* list of the `code-reviewer` agent in
-[affaan-m/ECC](https://github.com/affaan-m/ECC) (MIT License).
-
 ---
 
 <!--

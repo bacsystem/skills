@@ -102,8 +102,4 @@ completo está en el [CHANGELOG](./CHANGELOG.md).
 
 [MIT](./LICENSE) © Christian Bacilio
 
-Parte de las reglas de `pr-review` (la lista *Often mis-flagged* de
-`references/code-smells.md` y varias entradas de
-`references/production-readiness.md`), de `git-flow` y de los agentes en `agents/` están adaptadas de
-[affaan-m/ECC](https://github.com/affaan-m/ECC), MIT License, Copyright (c) 2026
-Affaan Mustafa.
+Avisos de licencia de terceros: [LICENCIAS-TERCEROS](./LICENCIAS-TERCEROS.md).

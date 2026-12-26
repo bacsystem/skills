@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Prueba docs-sync/scripts/check.sh sin red: pone un `gh` falso primero en el PATH
+# Prueba skills/docs-sync/scripts/check.sh sin red: pone un `gh` falso primero en el PATH
 # que responde con issues y tags de ejemplo, y corre el script sobre docs de prueba.
 # Uso: scripts/tests/test-docs-sync-check.sh [ruta a check.sh]
 set -u
-script="${1:-$(cd "$(dirname "$0")/../.." && pwd)/docs-sync/scripts/check.sh}"
+script="${1:-$(cd "$(dirname "$0")/../.." && pwd)/skills/docs-sync/scripts/check.sh}"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 fallos=0

@@ -1,5 +1,5 @@
 // Tests de contraste.mjs. Sin red ni dependencias.
-// Ejecutar: node --test ui-ux-scout/scripts/test-contraste.mjs
+// Ejecutar: node --test skills/ui-ux-scout/scripts/test-contraste.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";

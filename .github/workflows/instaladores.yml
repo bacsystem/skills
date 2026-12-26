@@ -7,13 +7,13 @@ on:
   pull_request:
     paths:
       - scripts/**
-      - '*/SKILL.md'
+      - 'skills/*/SKILL.md'
       - .github/workflows/instaladores.yml
   push:
     branches: [main]
     paths:
       - scripts/**
-      - '*/SKILL.md'
+      - 'skills/*/SKILL.md'
       - .github/workflows/instaladores.yml
 
 permissions:

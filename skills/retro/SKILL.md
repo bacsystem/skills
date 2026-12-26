@@ -27,7 +27,7 @@ Skip when: a single PR is still in flight — wait for the batch.
 - The project's process doc and known-defects list, if it has them (its
   context file — `CLAUDE.md`, `GEMINI.md` or `AGENTS.md` — names them).
 - The shared skills/agents repo the team uses (for this collection,
-  `bacsystem/skills`), cloned locally.
+  `bacsystem/agent-toolkit`), cloned locally.
 
 ## Workflow
 

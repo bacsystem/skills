@@ -69,8 +69,8 @@ There is no search by name.
 ## Tests
 
 ```bash
-node --test ui-ux-scout/scripts/test-refero-fetch.mjs
-node --test ui-ux-scout/scripts/test-contraste.mjs
+node --test skills/ui-ux-scout/scripts/test-refero-fetch.mjs
+node --test skills/ui-ux-scout/scripts/test-contraste.mjs
 ```
 
 No network: pages are synthetic fixtures.

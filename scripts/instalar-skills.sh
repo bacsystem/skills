@@ -23,7 +23,11 @@ case "$(uname -s)" in
     ;;
 esac
 
-repo_root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)"
+origen="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)/skills"
+if [ ! -d "$origen" ]; then
+  echo "No se encontró $origen" >&2
+  exit 1
+fi
 
 enlazar_skills_en() {
   local base_destino="$1"
@@ -44,7 +48,7 @@ enlazar_skills_en() {
     echo "  Conviértela en una carpeta normal (saca .git y los archivos del repo)." >&2
   fi
 
-  for dir in "$repo_root"/*; do
+  for dir in "$origen"/*; do
     if [ -d "$dir" ] && [ -f "$dir/SKILL.md" ]; then
       local skill_name
       skill_name="$(basename "$dir")"

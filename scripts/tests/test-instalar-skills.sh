@@ -4,16 +4,16 @@
 set -euo pipefail
 
 script="${1:-$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)/instalar-skills.sh}"
-# El script resuelve las skills desde su propia carpeta: <script>/../..
+# El script resuelve las skills desde su propia carpeta: <script>/../../skills
 repo="$(CDPATH= cd -- "$(dirname "$script")/.." && pwd -P)"
-skill="$(cd "$repo" && ls -d */SKILL.md | head -1 | cut -d/ -f1)"  # primera skill del repo
+skill="$(cd "$repo/skills" && ls -d */SKILL.md | head -1 | cut -d/ -f1)"  # primera skill del repo
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME"
 
 fail() { echo "FALLO: $*" >&2; exit 1; }
 check() { local d="$1"; shift; "$@" || fail "$d"; echo "ok - $d"; }
-apunta_al_repo() { [ -L "$1" ] && [ "$(cd "$1" && pwd -P)" = "$repo/$skill" ]; }
+apunta_al_repo() { [ -L "$1" ] && [ "$(cd "$1" && pwd -P)" = "$repo/skills/$skill" ]; }
 run() { bash "$script" "$@" 2>&1; }
 
 d="$T/skills"; r="$d-respaldo"

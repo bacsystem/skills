@@ -9,8 +9,8 @@ Origen: <https://github.com/affaan-m/ECC>
 
 Partes adaptadas:
 
-- `pr-review/references/code-smells.md`: la lista *Often mis-flagged*.
-- `pr-review/references/production-readiness.md`: varias entradas, entre ellas las de
+- `skills/pr-review/references/code-smells.md`: la lista *Often mis-flagged*.
+- `skills/pr-review/references/production-readiness.md`: varias entradas, entre ellas las de
   *Security boundaries* desde *An object looked up by id alone*.
 - Parte de las reglas de `git-flow` y de los agentes de `agents/`.
 

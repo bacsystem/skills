@@ -1,6 +1,6 @@
 // Tests de refero-fetch.mjs. Sin red: las páginas son sintéticas e imitan la estructura
 // real (payload de Next.js en self.__next_f.push), sin contenido de Refero.
-// Ejecutar: node --test ui-ux-scout/scripts/test-refero-fetch.mjs
+// Ejecutar: node --test skills/ui-ux-scout/scripts/test-refero-fetch.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";

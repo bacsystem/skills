@@ -19,7 +19,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$raizSkills = Join-Path (Split-Path -Parent $PSScriptRoot) 'skills'
 
 function Enlazar-SkillsEn {
     param(
@@ -38,7 +38,7 @@ function Enlazar-SkillsEn {
         Write-Warning "($NombreEntorno) $BaseDestino es un clon de git. Un pull o checkout ahí puede devolver copias viejas de las skills que pisen estos enlaces. Conviértela en una carpeta normal (saca .git y los archivos del repo)."
     }
 
-    $candidatos = Get-ChildItem -LiteralPath $repoRoot -Directory
+    $candidatos = Get-ChildItem -LiteralPath $raizSkills -Directory
     foreach ($dir in $candidatos) {
         $skillFile = Join-Path $dir.FullName 'SKILL.md'
         if (Test-Path -LiteralPath $skillFile -PathType Leaf) {

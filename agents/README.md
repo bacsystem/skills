@@ -129,6 +129,6 @@ paralelo trabaja en su propio worktree.
 
 ## Requisitos
 
-- El ciclo de revisión usa el skill [`pr-review`](../pr-review) y el de entrega el
-  skill [`git-flow`](../git-flow).
+- El ciclo de revisión usa el skill [`pr-review`](../skills/pr-review) y el de entrega el
+  skill [`git-flow`](../skills/git-flow).
 - En Claude Code, los teammates requieren `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`. En Gemini / Antigravity, se ejecutan mediante subagentes nativos o multi-agente.

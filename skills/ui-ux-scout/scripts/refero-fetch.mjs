@@ -160,7 +160,7 @@ export function parsearPagina(html, uuid) {
 export const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const CACHE_DIR = join(tmpdir(), "ui-ux-scout");
 export const TIMEOUT_MS = 30_000; // un servidor colgado cuenta como fallo de red, no como espera infinita
-const AGENTE = "ui-ux-scout (+https://github.com/bacsystem/skills)";
+const AGENTE = "ui-ux-scout (+https://github.com/bacsystem/agent-toolkit)";
 
 async function leerCache(ruta) {
   try {

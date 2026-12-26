@@ -2,7 +2,7 @@
 # Junta las métricas de un lote de PR para la retrospectiva: rondas de revisión,
 # informes de QA, hallazgos por severidad, commits de trabajo y merges recibidos,
 # tiempo hasta el merge y fallos (con su causa) y duración de la CI.
-# Uso: retro/scripts/collect.sh <owner/repo> <PR> [<PR>...]
+# Uso: skills/retro/scripts/collect.sh <owner/repo> <PR> [<PR>...]
 # Solo lee (gh api, gh run view). Escribe Markdown por stdout.
 # Con `source` solo define las funciones (las prueba scripts/tests/test-retro-collect.sh).
 set -euo pipefail

@@ -2,7 +2,7 @@
 # Contrasta los docs que afirman un estado con GitHub: cada #N de una línea que
 # dice «hecho» o «pendiente» contra el estado real de la issue o el PR, cada
 # vX.Y.Z mencionada contra los tags, y los archivos de versión contra el último tag.
-# Uso: docs-sync/scripts/check.sh <owner/repo> <archivo.md> [<archivo.md>...]
+# Uso: skills/docs-sync/scripts/check.sh <owner/repo> <archivo.md> [<archivo.md>...]
 # Correr desde la raíz del repo (los archivos de versión se buscan ahí).
 # Solo lee (gh api). Salida: un desvío por línea, «archivo:línea: …».
 # Exit: 0 sin desvíos · 1 con desvíos · 2 uso incorrecto o gh/jq que falla.

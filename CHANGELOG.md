@@ -5,10 +5,15 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.3.25] - 2026-12-26
+
+### Cambiado
+- Los avisos de licencia de terceros pasan a un solo archivo, `LICENCIAS-TERCEROS.md`, con el texto completo de la licencia. Salen del README, de este archivo y de `pr-review`; el README enlaza el archivo nuevo.
+
 ## [0.3.24] - 2026-12-25
 
 ### Añadido
-- `publicar-repo`: skill nueva que revisa un repo antes de hacerlo público y termina en APTO o NO APTO. `scripts/revisar.py` solo lee. Recorre todos los commits, ramas, tags y PR, también los commits que un push forzado o una rama borrada dejaron sueltos, y lo que GitHub también publica (issues, comentarios, revisiones, releases, discussions, wiki y logs de CI). Un secreto (con `gitleaks`), un archivo de claves o un volcado de base de datos bloquea; un correo, un RUC, una ruta personal, una IP o un host interno, o un término de tu lista privada lo decides tú, uno por uno. Si falta una herramienta o algo no se pudo leer, el resultado es NO APTO. La idea viene de `opensource-sanitizer` de affaan-m/ECC (MIT); el código es propio.
+- `publicar-repo`: skill nueva que revisa un repo antes de hacerlo público y termina en APTO o NO APTO. `scripts/revisar.py` solo lee. Recorre todos los commits, ramas, tags y PR, también los commits que un push forzado o una rama borrada dejaron sueltos, y lo que GitHub también publica (issues, comentarios, revisiones, releases, discussions, wiki y logs de CI). Un secreto (con `gitleaks`), un archivo de claves o un volcado de base de datos bloquea; un correo, un RUC, una ruta personal, una IP o un host interno, o un término de tu lista privada lo decides tú, uno por uno. Si falta una herramienta o algo no se pudo leer, el resultado es NO APTO.
 - `scripts/tests/test-publicar-repo.py`, en CI, con `gitleaks` 8.30.1 fijado por su SHA-256.
 
 ## [0.3.23] - 2026-12-24
@@ -20,14 +25,14 @@ y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 ## [0.3.22] - 2026-12-24
 
 ### Añadido
-- `hooks/guarda-git.py`: hook opcional de Claude Code (PreToolUse, Bash) que bloquea saltarse los hooks del repo (`--no-verify`, `-n` en `commit` y `am`, `core.hooksPath` por línea de comandos o apagado con `git config`, `HUSKY=0`, `LEFTHOOK=0`, `SKIP=…`) y sobrescribir la rama remota (`git push --force`, `-f`, `--mirror`, `+refspec`). `--force-with-lease` pasa. `git-flow` ya prohibía `--force`, pero solo como texto. Lee comillas, heredocs, cadenas, `$(…)` y `bash -c`, así que nombrarlo en un mensaje de commit no bloquea. Sus límites están en `hooks/README.md`. La idea viene de `block-no-verify` y `block-destructive-ops` de affaan-m/ECC (MIT); el código es propio.
+- `hooks/guarda-git.py`: hook opcional de Claude Code (PreToolUse, Bash) que bloquea saltarse los hooks del repo (`--no-verify`, `-n` en `commit` y `am`, `core.hooksPath` por línea de comandos o apagado con `git config`, `HUSKY=0`, `LEFTHOOK=0`, `SKIP=…`) y sobrescribir la rama remota (`git push --force`, `-f`, `--mirror`, `+refspec`). `--force-with-lease` pasa. `git-flow` ya prohibía `--force`, pero solo como texto. Lee comillas, heredocs, cadenas, `$(…)` y `bash -c`, así que nombrarlo en un mensaje de commit no bloquea. Sus límites están en `hooks/README.md`.
 - `scripts/instalar-hooks.sh`: lo instala o lo quita (`--quitar`) en `~/.claude`, con respaldo de `settings.json`. `instalar.sh` no lo llama. Solo macOS y Linux.
 - La CI corre `test-guarda-git.py` y `test-instalar-hooks.sh`.
 
 ## [0.3.21] - 2026-12-24
 
 ### Añadido
-- `pr-review`, *Security boundaries* (`references/production-readiness.md`): seis reglas nuevas, cada una con qué buscar y el test que la demuestra. Objeto buscado solo por id, sin comprobar el dueño o el tenant (IDOR); URL que controla el usuario, con la comprobación sobre la IP conectada (también `0.0.0.0` e IPv4 escrita como IPv6) y en cada redirección (SSRF); XML externo con el parser por defecto (XXE); deserialización que deja elegir el tipo; webhooks entrantes, con firma sobre los bytes crudos y sin efecto doble; y comprobaciones que ante un error deben denegar. Adaptadas en parte de affaan-m/ECC (MIT). La tabla de referencias de `SKILL.md` manda leerlas cuando el diff toca uno de esos casos.
+- `pr-review`, *Security boundaries* (`references/production-readiness.md`): seis reglas nuevas, cada una con qué buscar y el test que la demuestra. Objeto buscado solo por id, sin comprobar el dueño o el tenant (IDOR); URL que controla el usuario, con la comprobación sobre la IP conectada (también `0.0.0.0` e IPv4 escrita como IPv6) y en cada redirección (SSRF); XML externo con el parser por defecto (XXE); deserialización que deja elegir el tipo; webhooks entrantes, con firma sobre los bytes crudos y sin efecto doble; y comprobaciones que ante un error deben denegar. La tabla de referencias de `SKILL.md` manda leerlas cuando el diff toca uno de esos casos.
 - `pr-review`, eje 5: **controles debilitados para llegar a verde**. Una regla de linter apagada, un umbral de cobertura más bajo, una supresión nueva, un test borrado o salteado, o un paso de CI quitado necesita una razón en el PR; sin ella es IMPORTANTE, o BLOQUEANTE si lo silenciado protege corrección, seguridad o datos. Los agentes de desarrollo ya tenían prohibido suprimir avisos y saltear tests para pasar, pero la revisión no lo comprobaba, y nada cubría las reglas de linter, los umbrales ni los pasos de CI.
 
 ## [0.3.20] - 2026-12-24
@@ -317,7 +322,6 @@ y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
   backpressure, health checks, prueba de carga) de lo que aplica cuando la carga
   lo pide (réplicas, circuit breaker, bulkhead, lock distribuido, caché), para
   no recetarlo a un servicio de una sola instancia.
-- Parte de estas reglas está adaptada de los agentes de affaan-m/ECC (MIT).
 
 ## [0.3.1] - 2026-11-13
 
@@ -331,7 +335,7 @@ y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
   - Cada BLOQUEANTE o IMPORTANTE explica por qué no lo atrapan las guardas que
     ya existen (tipo, validación, framework, llamador).
   - `references/code-smells.md`: sección *Often mis-flagged* con los falsos
-    positivos habituales, adaptada de affaan-m/ECC (MIT).
+    positivos habituales.
 - `git-flow`:
   - Archivos que nunca entran a un commit (`.env*`, claves y certificados,
     credenciales) y valores con pinta de secreto: detienen el paso 8. Un

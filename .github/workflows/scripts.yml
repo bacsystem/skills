@@ -7,10 +7,10 @@ name: Scripts
 on:
   pull_request:
     paths:
-      - retro/scripts/**
-      - docs-sync/scripts/**
-      - git-flow/scripts/**
-      - publicar-repo/scripts/**
+      - skills/retro/scripts/**
+      - skills/docs-sync/scripts/**
+      - skills/git-flow/scripts/**
+      - skills/publicar-repo/scripts/**
       - hooks/**
       - scripts/instalar-hooks.sh
       - scripts/tests/test-retro-collect.sh
@@ -26,10 +26,10 @@ on:
   push:
     branches: [main]
     paths:
-      - retro/scripts/**
-      - docs-sync/scripts/**
-      - git-flow/scripts/**
-      - publicar-repo/scripts/**
+      - skills/retro/scripts/**
+      - skills/docs-sync/scripts/**
+      - skills/git-flow/scripts/**
+      - skills/publicar-repo/scripts/**
       - hooks/**
       - scripts/instalar-hooks.sh
       - scripts/tests/test-retro-collect.sh
@@ -58,7 +58,7 @@ jobs:
       - name: docs-sync check.sh
         run: bash scripts/tests/test-docs-sync-check.sh
       - name: git-flow next-version.sh
-        run: bash git-flow/scripts/test-next-version.sh
+        run: bash skills/git-flow/scripts/test-next-version.sh
       - name: hook guarda-git
         run: python3 scripts/tests/test-guarda-git.py
       - name: instalar-hooks.sh

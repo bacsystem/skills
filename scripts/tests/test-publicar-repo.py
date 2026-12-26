@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests de publicar-repo/scripts/revisar.py. Sin red: repos temporales y un `gh` falso.
+"""Tests de skills/publicar-repo/scripts/revisar.py. Sin red: repos temporales y un `gh` falso.
 
 Uso: python3 scripts/tests/test-publicar-repo.py [ruta de revisar.py [caso...]]
 Necesita git y gitleaks de verdad. Los secretos se inventan al correr y los datos
@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
-SCRIPT = str(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else RAIZ / "publicar-repo/scripts/revisar.py")
+SCRIPT = str(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else RAIZ / "skills/publicar-repo/scripts/revisar.py")
 CORREO = "ana" + "@" + "ventas-peru.pe"
 RUC = "2010007" + "0970"
 RUTA = "/Use" + "rs/ana"

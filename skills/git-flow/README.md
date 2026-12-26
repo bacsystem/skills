@@ -61,7 +61,7 @@ PR), pausing for your confirmation at the review (unless the project requires
 
 ## Tagging
 
-This repository ships an [`auto-tag` workflow](../.github/workflows/auto-tag.yml)
+This repository ships an [`auto-tag` workflow](../../.github/workflows/auto-tag.yml)
 that reads the latest version from `CHANGELOG.md` and creates the matching
 `vX.Y.Z` tag when changes land on `main`.
 

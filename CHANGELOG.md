@@ -5,6 +5,17 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.4.0] - 2026-12-26
+
+### Cambios incompatibles
+- Las skills pasan de la raíz a `skills/<nombre>/`. Los enlaces que creó el instalador apuntan a la ruta anterior y quedan rotos al actualizar: vuelve a correr `./scripts/instalar.sh --all` (en Windows, `scripts\instalar.ps1 -Target all`), que los reemplaza. Quien use una ruta directa a una skill de este repo tiene que agregarle `skills/`.
+
+### Cambiado
+- El repo pasa a llamarse `agent-toolkit`: también tiene agentes y un hook, no solo skills. GitHub redirige los enlaces y clones del nombre anterior. Para actualizar un clon: `git remote set-url origin https://github.com/bacsystem/agent-toolkit.git`.
+
+### Añadido
+- `instalar-skills.sh` termina con error si no encuentra la carpeta `skills/`, en vez de decir que instaló sin enlazar nada.
+
 ## [0.3.25] - 2026-12-26
 
 ### Cambiado
@@ -678,15 +689,15 @@ y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 ### Añadido
 - Estructura inicial del repositorio: `README.md`, `CHANGELOG.md` y `.gitignore`.
 
-[Sin publicar]: https://github.com/bacsystem/skills/compare/v0.2.9...HEAD
-[0.2.9]: https://github.com/bacsystem/skills/compare/v0.2.8...v0.2.9
-[0.2.8]: https://github.com/bacsystem/skills/compare/v0.2.7...v0.2.8
-[0.2.7]: https://github.com/bacsystem/skills/compare/v0.2.6...v0.2.7
-[0.2.6]: https://github.com/bacsystem/skills/compare/v0.2.5...v0.2.6
-[0.2.5]: https://github.com/bacsystem/skills/compare/v0.2.4...v0.2.5
-[0.2.4]: https://github.com/bacsystem/skills/compare/v0.2.3...v0.2.4
-[0.2.3]: https://github.com/bacsystem/skills/compare/v0.2.2...v0.2.3
-[0.2.2]: https://github.com/bacsystem/skills/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/bacsystem/skills/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/bacsystem/skills/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/bacsystem/skills/releases/tag/v0.1.0
+[Sin publicar]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.9...HEAD
+[0.2.9]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.8...v0.2.9
+[0.2.8]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.7...v0.2.8
+[0.2.7]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.6...v0.2.7
+[0.2.6]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.5...v0.2.6
+[0.2.5]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.4...v0.2.5
+[0.2.4]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.3...v0.2.4
+[0.2.3]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/bacsystem/agent-toolkit/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/bacsystem/agent-toolkit/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/bacsystem/agent-toolkit/releases/tag/v0.1.0

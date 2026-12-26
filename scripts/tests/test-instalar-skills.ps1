@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 
 $script = Join-Path (Split-Path -Parent $PSScriptRoot) 'instalar-skills.ps1'
 $repo = Split-Path -Parent (Split-Path -Parent $script)
-$skill = (Get-ChildItem -LiteralPath $repo -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') } | Select-Object -First 1).Name
+$skill = (Get-ChildItem -LiteralPath (Join-Path $repo 'skills') -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') } | Select-Object -First 1).Name
 $T = Join-Path ([IO.Path]::GetTempPath()) ("skills-test-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $T | Out-Null
 
@@ -27,7 +27,7 @@ function Run([string]$dest) {
 }
 function ApuntaAlRepo([string]$p) {
     $i = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
-    return [bool]($i -and $i.LinkType -eq 'Junction' -and ("$($i.Target)".TrimEnd('\') -eq (Join-Path $repo $skill)))
+    return [bool]($i -and $i.LinkType -eq 'Junction' -and ("$($i.Target)".TrimEnd('\') -eq (Join-Path (Join-Path $repo 'skills') $skill)))
 }
 function Existe([string]$p) { Test-Path -LiteralPath $p }
 function NewLink([string]$link, [string]$target) { New-Item -ItemType Junction -Path $link -Target $target | Out-Null }

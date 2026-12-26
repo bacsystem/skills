@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Prueba el parseo de retro/scripts/collect.sh sin red: carga sus funciones con
+# Prueba el parseo de skills/retro/scripts/collect.sh sin red: carga sus funciones con
 # `source` y las alimenta con comentarios, commits y logs de ejemplo.
 # Uso: scripts/tests/test-retro-collect.sh [ruta a collect.sh]
 set -u
-script="${1:-$(cd "$(dirname "$0")/../.." && pwd)/retro/scripts/collect.sh}"
+script="${1:-$(cd "$(dirname "$0")/../.." && pwd)/skills/retro/scripts/collect.sh}"
 # shellcheck source=/dev/null
 source "$script"
 set +e

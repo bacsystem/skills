@@ -1,16 +1,13 @@
 name: Scripts
 
-# Corre los tests de los scripts de los skills (retro, docs-sync, publicar-repo y
-# la versión de git-flow), del hook guarda-git con su instalador y de VERSIONES.md. Los tests
+# Corre los tests de los scripts de los skills (retro, docs-sync, publicar-repo,
+# ui-ux-scout y la versión de git-flow), del hook guarda-git con su instalador y de VERSIONES.md. Los tests
 # no usan la red: cargan funciones con `source` o usan un `gh` falso.
 
 on:
   pull_request:
     paths:
-      - skills/retro/scripts/**
-      - skills/docs-sync/scripts/**
-      - skills/git-flow/scripts/**
-      - skills/publicar-repo/scripts/**
+      - 'skills/*/scripts/**'
       - hooks/**
       - scripts/instalar-hooks.sh
       - scripts/tests/test-retro-collect.sh
@@ -26,10 +23,7 @@ on:
   push:
     branches: [main]
     paths:
-      - skills/retro/scripts/**
-      - skills/docs-sync/scripts/**
-      - skills/git-flow/scripts/**
-      - skills/publicar-repo/scripts/**
+      - 'skills/*/scripts/**'
       - hooks/**
       - scripts/instalar-hooks.sh
       - scripts/tests/test-retro-collect.sh
@@ -59,6 +53,8 @@ jobs:
         run: bash scripts/tests/test-docs-sync-check.sh
       - name: git-flow next-version.sh
         run: bash skills/git-flow/scripts/test-next-version.sh
+      - name: ui-ux-scout contraste.mjs y refero-fetch.mjs
+        run: node --test skills/ui-ux-scout/scripts/test-contraste.mjs skills/ui-ux-scout/scripts/test-refero-fetch.mjs
       - name: hook guarda-git
         run: python3 scripts/tests/test-guarda-git.py
       - name: instalar-hooks.sh

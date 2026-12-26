@@ -5,6 +5,22 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.4.1] - 2026-12-26
+
+### Añadido
+- `CLAUDE.md`: las reglas del repo (idioma, versiones, pruebas, revisión y cómo agregar una skill), que estaban repartidas en el README.
+- La CI corre los tests de `ui-ux-scout`, que solo se corrían a mano, y se activa con los scripts de cualquier skill.
+- `test-instalar-skills.sh` comprueba que el instalador falla si no encuentra `skills/`.
+
+### Cambiado
+- README más corto: una frase por skill y cómo pedirla.
+
+### Eliminado
+- Los README de `git-flow`, `pr-review` y `ui-ux-scout`: repetían su `SKILL.md`, y su comando de instalación manual quedó con la ruta anterior a la 0.4.0. La instalación es la del README principal.
+
+### Corregido
+- Las líneas de uso de `docs-sync/scripts/check.sh` y `retro/scripts/collect.sh` muestran la ruta nueva.
+
 ## [0.4.0] - 2026-12-26
 
 ### Cambios incompatibles

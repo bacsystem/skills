@@ -5,6 +5,7 @@ Resumen de cada versión publicada, de la más nueva a la más antigua. El detal
 
 | Versión | Fecha | Resumen |
 |---|---|---|
+| [`v0.4.1`](https://github.com/bacsystem/agent-toolkit/releases/tag/v0.4.1) | 2026-12-26 | Reglas del repo en `CLAUDE.md`, README más corto y las pruebas de `ui-ux-scout` en la CI |
 | [`v0.4.0`](https://github.com/bacsystem/agent-toolkit/releases/tag/v0.4.0) | 2026-12-26 | El repo pasa a llamarse `agent-toolkit` y las skills van en `skills/`. **Hay que volver a correr el instalador** |
 | [`v0.3.25`](https://github.com/bacsystem/agent-toolkit/releases/tag/v0.3.25) | 2026-12-26 | Avisos de licencia de terceros reunidos en `LICENCIAS-TERCEROS.md` |
 | [`v0.3.24`](https://github.com/bacsystem/agent-toolkit/releases/tag/v0.3.24) | 2026-12-25 | Skill `publicar-repo`: revisa un repo antes de hacerlo público (secretos en todo el historial, datos privados, issues, PR y logs de CI) |

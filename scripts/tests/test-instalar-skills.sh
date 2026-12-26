@@ -69,4 +69,10 @@ mkdir -p "$T/decoy/scripts"
 (cd "$repo" && CDPATH="$T/decoy" bash "scripts/$(basename "$script")" "$T/cdp" >/dev/null 2>&1) || true
 check "CDPATH ignorado" apunta_al_repo "$T/cdp/$skill"
 
-echo "OK: instalar-skills.sh pasa todas las pruebas (reglas 1-8)"
+# 9: sin carpeta skills/ falla, en vez de decir que instaló sin enlazar nada
+mkdir -p "$T/sin/scripts"; cp "$script" "$T/sin/scripts/instalar-skills.sh"
+code=0; out="$(bash "$T/sin/scripts/instalar-skills.sh" "$T/nuevo" 2>&1)" || code=$?
+check "sin skills/: sale con error" test "$code" -ne 0
+check "sin skills/: dice qué falta" grep -q "No se encontró .*/sin/skills" <<<"$out"
+
+echo "OK: instalar-skills.sh pasa todas las pruebas (reglas 1-9)"

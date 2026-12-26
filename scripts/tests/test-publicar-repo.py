@@ -458,7 +458,7 @@ def cada_forma_de_url(c):
         salida = list(r.privados_en(texto, "archivo"))
         assert [s[0] for s in salida] == clases, "%s: %s" % (texto, salida)
     for texto, valores in (
-        ("password=%s@casa.pe" % a, [a + "@casa.pe"]), ("Password=%s;Encrypt=1" % a, [a]), ("password: %s" % a, [a]), ("password: %s.%s" % (a, a), [a + "." + a]), ('p={"password":%s"}' % a, [a]),
+        ("password=%s@casa.pe" % a, [a + "@casa.pe"]), ("Password=%s;Encrypt=1" % a, [a]), ("password: %s" % a, [a]), ('password: %s otra="valor"' % a, [a]), ("PASSWORD=${A:-${B:-%s}}" % a, [a]), ("password: %s.%s" % (a, a), [a + "." + a]), ('p={"password":%s"}' % a, [a]),
     ):
         assert [s[2] for s in r.privados_en(texto, "archivo")] == valores, texto
     assert [s[1] for s in salida] == ["…@…"], salida  # «ss.word» no es un host
@@ -523,10 +523,10 @@ def clave_en_un_campo(c):
         'x\n\n\n"Server=h;Password=%s;Encrypt=false"', "x\n\n\nconst c = { dbPass: '%s' }", 'x\n\n\n<add key="Password" value="%s"/>',
         "x\n\n\n<password>%s</password>", "x\n\n\nALTER USER a WITH PASSWORD '%s';", "x\n\n\nexport DB_PASS=%s", "x\n\n\ncontraseña: %s",
         'x\n\n\n{"u":"mongodb://localhost:27017/tienda","password":"%s"}', 'x\n\n\nos.environ["DB_PASSWORD"] = "%s"', "x\n\n\nDB_PASSWORD_PROD='%s'",
-        "x\n\n\nPOSTGRES_PASSWORD: ${DB_PASSWORD:-%s}", 'x\n\n\nPASSWORD="${DB_PASSWORD-%s}"', 'x\n\n\np = os.getenv("DB_PASSWORD", "%s")', "x\n\n\npassword: process.env.DB_PASSWORD || '%s'",
+        "x\n\n\nPOSTGRES_PASSWORD: ${DB_PASSWORD:-%s}", "x\n\n\nPASSWORD: ${A:-${DB_PASSWORD:-%s}}", "x\n\n\nconst dbPassword: string | null = '%s'", 'x\n\n\nPASSWORD="${DB_PASSWORD-%s}"', 'x\n\n\np = os.getenv("DB_PASSWORD", "%s")', "x\n\n\npassword: process.env.DB_PASSWORD || '%s'",
         'x\n\n\npassword = os.environ.get("DB_PASSWORD","%s")', "x\n\n\npassword=${P};db_password=%s", "x\n\n\n" + "a_" * 25 + "password=%s", "x\n\n\n" + "a_" * 45 + "password=%s",
-        "x\n\n\nspring.datasource.password=${DB_PASSWORD:%s}", "env:\n\n- name: DB_PASSWORD\n  value: %s", 'x\n\n\n{"name": "DB_PASSWORD", "value": "%s"}',
-        'x\n\nvariable "db_password" {\n  default = "%s"\n}', 'x\n\n\nc.setPassword("%s");', 'x\n\n\nconst dbPassword: string = "%s";', "x\n\n\nENV DB_PASSWORD %s",
+        "x\n\n\nspring.datasource.password=${DB_PASSWORD:%s}", "env:\n\n- name: DB_PASSWORD\n  value: %s", 'x\n\n\n{"name": "DB_PASSWORD", "value": "%s"}', 'x\n\n\n{"name":"DB_PASSWORD","value":"%s"}',
+        'x\n\nvariable "db_password" {\n  default = "%s"\n}', 'x\n\n\nc.setPassword("%s");', 'x\n\n\nconst dbPassword: string = "%s";', "x\n\n\nENV DB_PASSWORD %s", "x\n\n\n  PASS: %s", "x\n\n\nPASS: %s # la de pruebas", "x\n\n\nPASS: '%s'",
         "x\n\n\nmysql --password %s -u a", "x\n\n\n| DB_PASSWORD | `%s` |", "x\n\n\nCREATE USER a IDENTIFIED BY '%s'",
     )
     for n, forma in enumerate(formas):
@@ -555,7 +555,7 @@ def campos_sin_clave(c):
         "password=<your-password>", "pwd = hashlib.sha256(b).hexdigest()", "bypass: abc123!", "pass: {{ .Values.p1 }}", "const clave = datos[0].clave1;",
         "password: Optional[str] = None", "password=self.password2,", "PASSWORD=changeme", "PASSWORD=${DB_PASSWORD:-changeme}", "PASSWORD=${DB_PASSWORD:-${OTRA_CLAVE1}}", 'p = os.getenv("DB_PASSWORD", "")', "pwd = $contrasena1",
         'password != "x1y2z3"', "password:function(e){return",
-        "--- PASS: TestX12 (0.00s)", "PASS: 12/12", "la clave: línea por línea", "password is1234x", "setPassword(user.clave1)",
+        "--- PASS: TestX12 (0.00s)", "PASS: 12/12", "PASS: TestX12", "PASS: caso-3 termina bien", "la clave: línea por línea", "password is1234x", "setPassword(user.clave1)",
     ))})
     c.espera(0)
 

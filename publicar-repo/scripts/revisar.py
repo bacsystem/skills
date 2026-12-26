@@ -105,11 +105,11 @@ CONTRASENA = re.compile(
     CAMPO
     + "(?:"
     + "|".join((
-        r"[ \t]*:[ \t]*[\w<>\[\]|?. ]{1,30}=[ \t]*" + entre_comillas(1),  # const dbPassword: string = "…"
+        r"[ \t]*:[ \t]*[A-Za-z_.<>\[\]?]{1,30}(?:[ ]?\|[ ]?[A-Za-z_]{1,20}){0,3}[ \t]*=[ \t]*" + entre_comillas(1),  # const dbPassword: string = "…"
         r"""(?:\\*["'`])?\]?[ \t]*(?::=|=>|[:=])[ \t]*(?:""" + entre_comillas(2) + "|" + sin_comillas(2) + ")",
         r"""["'][ \t]+value=""" + entre_comillas(3),  # <add key="Password" value="…"/>
         r">(?P<v4>[^\s<]{5,200})</",
-        r"""\\*["']?,?\s+\\*["']?value\\*["']?[ \t]*:[ \t]*(?:""" + entre_comillas(7) + "|" + sin_comillas(7) + ")",  # Kubernetes; antes que el siguiente, que tomaría «value» por el valor
+        r"""\\*["']?(?:,\s*|\s+)\\*["']?value\\*["']?[ \t]*:[ \t]*(?:""" + entre_comillas(7) + "|" + sin_comillas(7) + ")",  # Kubernetes; antes que el siguiente, que tomaría «value» por el valor
         # El valor por defecto: getenv("DB_PASSWORD", "…"), process.env.DB_PASSWORD || "…"
         r"""\\*["'`]?[\])]*[ \t]*(?:,|\|\||\?\?|\?:|\bor\b)[ \t]*""" + entre_comillas(5),
         r"(?<=[dDyY])[ \t]+(?P<c6>')(?P<v6>[^\s']{5,200})'",  # SQL: PASSWORD '…', IDENTIFIED BY '…'
@@ -743,14 +743,17 @@ def contrasenas(texto):
         grupo = next(g for g, v in m.groupdict().items() if v and g[0] in "vs")
         valor, posicion, suelto = m.group(grupo), m.start(grupo), grupo[0] == "s"
         visto = posicion  # si no es una clave, dentro puede haber otro campo que sí
-        if m.group("campo").strip("-") == "PASS" and texto[m.end("campo")] == ":":  # «--- PASS: TestX1»
-            continue
+        if suelto and m.group("campo") == "PASS" and texto[m.end("campo")] == ":":
+            # «--- PASS: TestX1 (0.00s)» es un log; «PASS: …» y nada más en la línea puede ser una clave.
+            frase = re.match(r"\S*[ \t]+[^\s#]", texto[posicion : posicion + 300])
+            if frase or re.fullmatch(r"(?:Test|Example|Benchmark|Fuzz)[\w/]*|\d+/\d+", valor):
+                continue
         if grupo == "s11" and not m.group("campo").startswith("--") and texto[max(0, m.start() - 4) : m.start()].upper() != "ENV ":
             continue
-        defecto = re.match(r"\$\{[\w.]+(?::(?!\?)[-=]?|[-=])", valor)  # «${DB_PASSWORD:-…}» lleva la clave dentro
+        defecto = re.match(r"(?:\$\{[\w.]+(?::(?!\?)[-=]?|[-=]))+", valor)  # «${DB_PASSWORD:-…}» lleva la clave dentro
         if defecto:
             fin = re.match(r"[^\s\"'`]*", texto[m.end() : m.end() + 200]).group() if suelto else ""
-            valor = re.sub(r"\}[^}]*\Z", "", (valor + fin)[defecto.end() :])
+            valor = re.sub(r"\}{1,%d}[^}]*\Z" % defecto.group().count("{"), "", (valor + fin)[defecto.end() :])
             posicion += defecto.end()
             visto = posicion + len(valor)
         mezcla = re.search("[A-Z]", valor) and re.search("[a-z]", valor) and re.search("[0-9]", valor)

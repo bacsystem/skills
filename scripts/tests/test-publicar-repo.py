@@ -458,7 +458,8 @@ def cada_forma_de_url(c):
         salida = list(r.privados_en(texto, "archivo"))
         assert [s[0] for s in salida] == clases, "%s: %s" % (texto, salida)
     for texto, valores in (
-        ("password=%s@casa.pe" % a, [a + "@casa.pe"]), ("Password=%s;Encrypt=1" % a, [a]), ("password: %s" % a, [a]), ('password: %s otra="valor"' % a, [a]), ("PASSWORD=${A:-${B:-%s}}" % a, [a]), ("password: %s.%s" % (a, a), [a + "." + a]), ('p={"password":%s"}' % a, [a]),
+        ("password=%s@casa.pe" % a, [a + "@casa.pe"]), ("Password=%s;Encrypt=1" % a, [a]), ("password: %s" % a, [a]), ('password: %s otra="valor"' % a, [a]), ("PASSWORD=${A:-${B:-%s}}" % a, [a]),
+        ('password: Mapped[str | None] = "%s"' % a, [a]), ('dbPassword: Promise<string | null> = "%s"' % a, [a]), ("password: %s.%s" % (a, a), [a + "." + a]), ('p={"password":%s"}' % a, [a]),
     ):
         assert [s[2] for s in r.privados_en(texto, "archivo")] == valores, texto
     assert [s[1] for s in salida] == ["…@…"], salida  # «ss.word» no es un host

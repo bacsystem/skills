@@ -105,7 +105,7 @@ CONTRASENA = re.compile(
     CAMPO
     + "(?:"
     + "|".join((
-        r"[ \t]*:[ \t]*[A-Za-z_.<>\[\]?]{1,30}(?:[ ]?\|[ ]?[A-Za-z_]{1,20}){0,3}[ \t]*=[ \t]*" + entre_comillas(1),  # const dbPassword: string = "…"
+        r"[ \t]*:[ \t]*[A-Za-z_.<>\[\]?]{1,30}(?:[ ]?\|[ ]?[A-Za-z_.<>\[\]?]{1,20}){0,3}[ \t]*=[ \t]*" + entre_comillas(1),  # const dbPassword: string = "…"
         r"""(?:\\*["'`])?\]?[ \t]*(?::=|=>|[:=])[ \t]*(?:""" + entre_comillas(2) + "|" + sin_comillas(2) + ")",
         r"""["'][ \t]+value=""" + entre_comillas(3),  # <add key="Password" value="…"/>
         r">(?P<v4>[^\s<]{5,200})</",

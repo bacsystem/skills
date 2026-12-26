@@ -5,6 +5,7 @@ Resumen de cada versión publicada, de la más nueva a la más antigua. El detal
 
 | Versión | Fecha | Resumen |
 |---|---|---|
+| [`v0.3.24`](https://github.com/bacsystem/skills/releases/tag/v0.3.24) | 2026-12-25 | Skill `publicar-repo`: revisa un repo antes de hacerlo público (secretos en todo el historial, datos privados, issues, PR y logs de CI) |
 | [`v0.3.23`](https://github.com/bacsystem/skills/releases/tag/v0.3.23) | 2026-12-24 | Historial de versiones completo en `VERSIONES.md`, con un test que avisa si falta una |
 | [`v0.3.22`](https://github.com/bacsystem/skills/releases/tag/v0.3.22) | 2026-12-24 | Hook opcional `guarda-git` para Claude Code: bloquea `--no-verify` y `git push --force`. Se instala con `scripts/instalar-hooks.sh` |
 | [`v0.3.21`](https://github.com/bacsystem/skills/releases/tag/v0.3.21) | 2026-12-24 | `pr-review`: seis reglas de seguridad nuevas (IDOR, SSRF, XXE y otras) y controles debilitados para llegar a verde |

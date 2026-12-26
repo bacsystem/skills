@@ -5,6 +5,12 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto sigue [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.3.24] - 2026-12-25
+
+### Añadido
+- `publicar-repo`: skill nueva que revisa un repo antes de hacerlo público y termina en APTO o NO APTO. `scripts/revisar.py` solo lee. Recorre todos los commits, ramas, tags y PR, también los commits que un push forzado o una rama borrada dejaron sueltos, y lo que GitHub también publica (issues, comentarios, revisiones, releases, discussions, wiki y logs de CI). Un secreto (con `gitleaks`), un archivo de claves o un volcado de base de datos bloquea; un correo, un RUC, una ruta personal, una IP o un host interno, o un término de tu lista privada lo decides tú, uno por uno. Si falta una herramienta o algo no se pudo leer, el resultado es NO APTO. La idea viene de `opensource-sanitizer` de affaan-m/ECC (MIT); el código es propio.
+- `scripts/tests/test-publicar-repo.py`, en CI, con `gitleaks` 8.30.1 fijado por su SHA-256.
+
 ## [0.3.23] - 2026-12-24
 
 ### Añadido

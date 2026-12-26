@@ -5,10 +5,11 @@ Skills, agentes y hooks genéricos para Claude Code y Gemini / Antigravity. El r
 ## Estructura
 
 - `skills/<nombre>/`: `SKILL.md`, y si hace falta `references/` (se lee solo cuando toca) y `scripts/`.
-  Sin README propio: repetiría el `SKILL.md`.
+  Un README propio solo si aporta algo que el `SKILL.md` no dice.
 - `agents/<nombre>.md`: agentes. `agents/README.md` explica el equipo y su contrato con cada proyecto.
 - `hooks/`: hooks opcionales de Claude Code. `scripts/instalar.sh` no los instala.
-- `scripts/`: instaladores para bash y PowerShell. Las pruebas van en `scripts/tests/`, salvo las de
+- `scripts/`: instaladores. Los de skills y agentes tienen versión bash y PowerShell; el de hooks,
+  solo bash (macOS y Linux). Las pruebas van en `scripts/tests/`, salvo las de
   `git-flow` y `ui-ux-scout`, que están junto a su script.
 - `docs/superpowers/`: diseños y planes antiguos. Son históricos: no se actualizan.
 
@@ -24,7 +25,7 @@ asistente. Para cambios que mueven o borran skills, trabaja en un worktree apart
 - **Público:** sin secretos, datos de clientes, correos ni rutas personales en archivos, commits, PR
   o issues.
 - **Agentes:** las partes comunes son idénticas en todos; `test-agentes.sh` lo comprueba.
-- **Instaladores:** un cambio en el de bash se hace también en el de PowerShell.
+- **Instaladores de skills y agentes:** un cambio en el de bash se hace también en el de PowerShell.
 - **Texto adaptado de otro proyecto:** se declara en `LICENCIAS-TERCEROS.md`, con su licencia.
 
 ## Versiones
@@ -32,7 +33,8 @@ asistente. Para cambios que mueven o borran skills, trabaja en un worktree apart
 - Cada PR sube la versión: patch, o minor si es incompatible (el repo está en `0.x`).
 - La versión nueva va arriba en `CHANGELOG.md` y con una fila en `VERSIONES.md`, con la misma fecha.
 - `auto-tag.yml` crea el tag al mergear en `main`, con la primera versión del CHANGELOG. No lo crees
-  a mano.
+  a mano, salvo que el workflow no haya corrido o haya fallado: entonces el dueño del repo lo crea
+  sobre el commit del merge, con `git tag -a vX.Y.Z -m "vX.Y.Z" <commit>` y `git push origin vX.Y.Z`.
 
 ## Pruebas
 
@@ -58,8 +60,9 @@ también a su workflow en `.github/workflows/`, en los pasos y en los filtros `p
 ## Ramas, PR y revisión
 
 - La rama base es `main`, y nadie sube cambios directo a ella.
-- Todo PR pasa por `/pr-review`, con el informe publicado como comentario. CodeRabbit ayuda cuando
-  tiene cupo; no es un requisito.
+- Todo PR pasa por `/pr-review`, con el informe publicado como comentario. Esto no es un permiso
+  permanente: pide confirmación al dueño antes de publicar cada informe. CodeRabbit ayuda cuando tiene
+  cupo; no es un requisito.
 - Después de una revisión se agregan commits; no se hace rebase ni force push.
 - El merge lo hace siempre el dueño del repo.
 - Cada retrospectiva (`retro`) abre un solo PR con todas sus mejoras genéricas.
